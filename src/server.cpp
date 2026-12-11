@@ -1,4 +1,5 @@
 
+#include <sys/epoll.h>
 #include <iostream>
 #include <string>
 #include <cstdint>
@@ -109,8 +110,13 @@ bool one_request(int client_fd)
     return true;
 }
 
-int main()
-{
+int main() {
+    int epoll_fd = epoll_create1(EPOLL_CLOEXEC);
+
+    if (epoll_fd == -1) {
+        die("epoll_create1()");
+    }
+    
     int fd = socket(AF_INET, SOCK_STREAM, 0);
 
     if (fd == -1) {
@@ -151,8 +157,6 @@ int main()
             std::cout << "Client Disconnected" << std::endl;
             die("accept()");
         }
-
-        
 
         while(one_request(client_fd)){
         };
