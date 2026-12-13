@@ -7,12 +7,13 @@
 #include <cstdio>
 
 #include <sys/socket.h>
-#include <netinet/in.h>
 #include <arpa/inet.h>
+#include <netinet/in.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/epoll.h>
 #include <unordered_map>
+#include <cstring>
 
 enum class ReadStatus {
     Data,
@@ -20,6 +21,19 @@ enum class ReadStatus {
     Closed,
     Error
 };
+
+struct ClientState{
+    std::string input_buffer;
+    std::string output_buffer;
+    std::size_t output_offset = 0;
+};
+
+enum class WriteStatus{
+    Drained,
+    WouldBlock,
+    Error
+};
+constexpr std::size_t kMaxMessage = 4096;
 
 [[noreturn]] void die(const char* message)
 {
@@ -64,6 +78,112 @@ ReadStatus try_read(int fd, char* buffer, std::size_t capacity, std::size_t& byt
 }
 
 
+bool process_input_buffer(ClientState& client, int fd)
+{
+    constexpr std::size_t header_size = sizeof(std::uint32_t);
+
+    while (true) {
+
+        if (client.input_buffer.size() < header_size) {
+            return true;
+        }
+
+        std::uint32_t net_len{};
+
+        std::memcpy(
+            &net_len,
+            client.input_buffer.data(),
+            header_size
+        );
+
+        const std::uint32_t host_value = ntohl(net_len);
+
+        if (host_value > kMaxMessage) {
+            std::cerr << "Message exceeds maximum size\n";
+            return false;
+        }
+
+        const std::size_t frame_size =
+            header_size + static_cast<std::size_t>(host_value);
+
+        if (client.input_buffer.size() < frame_size) {
+            return true;
+        }
+
+        std::string request =
+            client.input_buffer.substr(header_size, host_value);
+
+        std::cout << "Client " << fd << " sent: "
+                  << request << '\n';
+
+        const std::string reply = "World";
+
+        const std::uint32_t net_reply_len =
+            htonl(static_cast<std::uint32_t>(reply.size()));
+
+        client.output_buffer.append(
+            reinterpret_cast<const char*>(&net_reply_len),
+            sizeof(net_reply_len)
+        );
+
+        client.output_buffer.append(reply);
+
+        client.input_buffer.erase(0, frame_size);
+    }
+}
+
+
+WriteStatus flush_output(int fd, ClientState& client)
+{
+    while (client.output_offset < client.output_buffer.size()) {
+
+        const char* remainingData = client.output_buffer.data() + client.output_offset;
+
+        const std::size_t remainingSize = client.output_buffer.size() - client.output_offset;
+
+        ssize_t rv = send(fd, remainingData, remainingSize, MSG_NOSIGNAL);
+
+        if (rv > 0) {
+            client.output_offset += static_cast<std::size_t>(rv);
+            continue;
+        }
+
+        if (rv == 0) {
+            return WriteStatus::Error;
+        }
+
+        if (errno == EINTR) {
+            continue;
+        }
+
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return WriteStatus::WouldBlock;
+        }
+
+        return WriteStatus::Error;
+    }
+
+    client.output_buffer.clear();
+    client.output_offset = 0;
+
+    return WriteStatus::Drained;
+}
+
+bool has_pending_output(const ClientState& client) {
+    return client.output_offset < client.output_buffer.size();
+}
+
+bool update_client_events(int epoll_fd, int client_fd, const ClientState& client) {
+    epoll_event event{};
+    event.events = EPOLLIN | EPOLLRDHUP;
+    if (has_pending_output(client)) {
+        event.events |= EPOLLOUT;
+    }
+    event.data.fd = client_fd;
+    return epoll_ctl(epoll_fd, EPOLL_CTL_MOD, client_fd, &event) != -1;
+}
+
+
 int main()
 {
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -104,82 +224,224 @@ int main()
         die("epoll_create1()");
     }
 
-    epoll_event event{};
+    epoll_event server_event{};
 
-    event.events = EPOLLIN || EPOLLRDHUP;
-    event.data.fd = server_fd;
+    server_event.events = EPOLLIN;
+    server_event.data.fd = server_fd;
 
-    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, server_fd, &event) == -1) {
-        die("epoll_ctl()");
+    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD,
+                  server_fd, &server_event) == -1) {
+        die("epoll_ctl(server_fd)");
     }
 
-    epoll_event events[64];
-    std::cout << "Listening socket registered with epoll\n";
-    while(true) {
+    epoll_event events[64]{};
+
+    std::unordered_map<int, ClientState> clients;
+
+    std::cout << "Server listening on port 1234\n";
+
+    while (true) {
+
         int n = epoll_wait(epoll_fd, events, 64, -1);
+
         if (n == -1) {
             if (errno == EINTR) {
                 continue;
             }
+
             die("epoll_wait()");
         }
+
         for (int i = 0; i < n; i++) {
+
             int ready_fd = events[i].data.fd;
+            std::uint32_t ready_events = events[i].events;
+
+            // Handle new connections.
             if (ready_fd == server_fd) {
-                while(true){
-                    int client_fd = accept(ready_fd, nullptr, nullptr);
+
+                while (true) {
+
+                    int client_fd = accept(
+                        server_fd, nullptr, nullptr
+                    );
+
                     if (client_fd == -1) {
                         if (errno == EINTR) {
                             continue;
                         }
 
-                        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        if (errno == EAGAIN ||
+                            errno == EWOULDBLOCK) {
                             break;
                         }
-                        die("accept()");
+
+                        perror("accept()");
+                        break;
                     }
+
                     if (!set_nonblocking(client_fd)) {
                         close(client_fd);
                         continue;
                     }
-                    epoll_event event{};
-                    event.events = EPOLLIN;
-                    event.data.fd = client_fd;
-                    if(epoll_ctl(epoll_fd, EPOLL_CTL_ADD, client_fd, &event) == -1) {
-                        perror("epoll_ctl(client_fd)");
+
+                    epoll_event client_event{};
+
+                    client_event.events = EPOLLIN | EPOLLRDHUP;
+                    client_event.data.fd = client_fd;
+
+                    if (epoll_ctl(
+                        epoll_fd,
+                        EPOLL_CTL_ADD,
+                        client_fd,
+                        &client_event
+                    ) == -1) {
+                        perror("epoll_ctl(ADD)");
                         close(client_fd);
                         continue;
                     }
-                } 
-            }
-            else {
-                char buffer [4096];
-                std::size_t bytes_read = 0;
 
-                ReadStatus status = try_read(ready_fd, buffer, sizeof(buffer), bytes_read);
-                switch(status) {
-                    case ReadStatus::Data:
-                        std::cout << "Client" << ready_fd << "Sent: " << std::endl; 
-                        std::cout.write(buffer, bytes_read);
-                        std::cout << '\n';
-                        break;
-                    case ReadStatus::WouldBlock:
-                        break;
-                    
-                    case ReadStatus::Closed:
-                        std::cout << "Client" << ready_fd << "disconnected" << std::endl;
-                        epoll_ctl(epoll_fd, EPOLL_CTL_DEL, ready_fd, nullptr);
-                        close(ready_fd);
-                        break;
-                    case ReadStatus::Error:
-                        perror("recv()");
-                        epoll_ctl(epoll_fd, EPOLL_CTL_DEL, ready_fd, nullptr);
-                        close(ready_fd);
-                        break;
+                    clients.emplace(client_fd, ClientState{});
+
+                    std::cout << "Client connected: "
+                              << client_fd << '\n';
                 }
+
+                continue;
+            }
+
+            // Find the state belonging to this client.
+            auto it = clients.find(ready_fd);
+
+            if (it == clients.end()) {
+                continue;
+            }
+
+            ClientState& client = it->second;
+
+            bool alive = true;
+
+            // Handle socket errors.
+            if (ready_events & EPOLLERR) {
+                int socket_error = 0;
+                socklen_t error_size = sizeof(socket_error);
+
+                if (getsockopt(ready_fd, SOL_SOCKET, SO_ERROR,
+                               &socket_error, &error_size) == 0 &&
+                    socket_error != 0) {
+                    errno = socket_error;
+                    perror("Socket error");
+                }
+
+                alive = false;
+            }
+
+            // Handle incoming data.
+            if (alive &&
+                (ready_events & (EPOLLIN | EPOLLRDHUP | EPOLLHUP))) {
+
+                char buffer[4096];
+
+                while (true) {
+
+                    std::size_t bytes_read = 0;
+
+                    ReadStatus status = try_read(
+                        ready_fd,
+                        buffer,
+                        sizeof(buffer),
+                        bytes_read
+                    );
+
+                    if (status == ReadStatus::Data) {
+
+                        client.input_buffer.append(
+                            buffer, bytes_read
+                        );
+
+                        if (!process_input_buffer(client, ready_fd)) {
+                            std::cerr << "Invalid client request\n";
+                            alive = false;
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    if (status == ReadStatus::WouldBlock) {
+                        if (ready_events & EPOLLHUP) {
+                            alive = false;
+                        }
+
+                        break;
+                    }
+
+                    if (status == ReadStatus::Closed) {
+                        std::cout << "Client disconnected: "
+                                  << ready_fd << '\n';
+                        alive = false;
+                        break;
+                    }
+
+                    if (status == ReadStatus::Error) {
+                        perror("recv()");
+                        alive = false;
+                        break;
+                    }
+                }
+            }
+
+            // Attempt to send pending responses.
+            if (alive &&
+                client.output_offset < client.output_buffer.size()) {
+
+                WriteStatus write_status = flush_output(
+                    ready_fd, client
+                );
+
+                if (write_status == WriteStatus::Error) {
+                    std::cerr << "Failed to send response\n";
+                    alive = false;
+                }
+            }
+
+            // Clean up disconnected or failed clients.
+            if (!alive) {
+
+                epoll_ctl(
+                    epoll_fd,
+                    EPOLL_CTL_DEL,
+                    ready_fd,
+                    nullptr
+                );
+
+                close(ready_fd);
+                clients.erase(it);
+
+                continue;
+            }
+
+            // Update the client's epoll interest list.
+            if (!update_client_events(
+                    epoll_fd, ready_fd, client)) {
+
+                perror("epoll_ctl(MOD)");
+
+                epoll_ctl(
+                    epoll_fd,
+                    EPOLL_CTL_DEL,
+                    ready_fd,
+                    nullptr
+                );
+
+                close(ready_fd);
+                clients.erase(it);
             }
         }
     }
+
+    close(epoll_fd);
+    close(server_fd);
 
     return 0;
 }

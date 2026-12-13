@@ -153,6 +153,9 @@ int main()
         }
     }
 
+    std::cout << "Connection open. Press Enter to disconnect.\n";
+    std::cin.get();
+
     close(fd);
 
     return EXIT_SUCCESS;
