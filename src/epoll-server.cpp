@@ -14,6 +14,11 @@
 #include <sys/epoll.h>
 #include <unordered_map>
 #include <cstring>
+#include "resp.hpp"
+#include <vector>
+#include <algorithm>
+#include <cctype>
+
 
 enum class ReadStatus {
     Data,
@@ -33,6 +38,11 @@ enum class WriteStatus{
     WouldBlock,
     Error
 };
+
+struct ServerState {
+    std::unordered_map<std::string, std::string> database;
+};
+
 constexpr std::size_t kMaxMessage = 4096;
 
 [[noreturn]] void die(const char* message)
@@ -78,63 +88,123 @@ ReadStatus try_read(int fd, char* buffer, std::size_t capacity, std::size_t& byt
 }
 
 
-bool process_input_buffer(ClientState& client, int fd)
-{
-    constexpr std::size_t header_size = sizeof(std::uint32_t);
+bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
+    while (!client.input_buffer.empty()) {
 
-    while (true) {
+        std::vector<std::string> args;
+        std::size_t consumed = 0;
 
-        if (client.input_buffer.size() < header_size) {
+        ParseStatus status = parse_command(
+            client.input_buffer,
+            args,
+            consumed
+        );
+
+        if (status == ParseStatus::Incomplete) {
             return true;
         }
 
-        std::uint32_t net_len{};
-
-        std::memcpy(
-            &net_len,
-            client.input_buffer.data(),
-            header_size
-        );
-
-        const std::uint32_t host_value = ntohl(net_len);
-
-        if (host_value > kMaxMessage) {
-            std::cerr << "Message exceeds maximum size\n";
+        if (status == ParseStatus::Error) {
+            std::cerr << "Invalid RESP request from client " << fd << '\n';
             return false;
         }
 
-        const std::size_t frame_size =
-            header_size + static_cast<std::size_t>(host_value);
-
-        if (client.input_buffer.size() < frame_size) {
-            return true;
+        if (consumed == 0 || consumed > client.input_buffer.size()) {
+            return false;
         }
 
-        std::string request =
-            client.input_buffer.substr(header_size, host_value);
+        if (args.empty()) {
+            client.output_buffer += "-ERR empty command\r\n";
+        }
+        else {
+            std::string command = args[0];
 
-        std::cout << "Client " << fd << " sent: "
-                  << request << '\n';
+            std::transform(
+                command.begin(),
+                command.end(),
+                command.begin(),
+                [](unsigned char c) {
+                    return static_cast<char>(std::toupper(c));
+                }
+            );
 
-        const std::string reply = "World";
+            std::cout << "Client " << fd
+                      << " sent command: " << command << '\n';
 
-        const std::uint32_t net_reply_len =
-            htonl(static_cast<std::uint32_t>(reply.size()));
+            if (command == "PING") {
+                if (args.size() == 1) {
+                    client.output_buffer += "+PONG\r\n";
+                }
+                else if (args.size() == 2) {
+                    const std::string& message = args[1];
 
-        client.output_buffer.append(
-            reinterpret_cast<const char*>(&net_reply_len),
-            sizeof(net_reply_len)
-        );
+                    client.output_buffer += "$";
+                    client.output_buffer += std::to_string(message.size());
+                    client.output_buffer += "\r\n";
+                    client.output_buffer += message;
+                    client.output_buffer += "\r\n";
+                }
+                else {
+                    client.output_buffer += "-ERR wrong number of arguments for 'ping' command\r\n";
+                }
+            }
+            else if (command == "ECHO") {
+                if (args.size() != 2) {
+                    client.output_buffer += "-ERR wrong number of arguments for 'echo' command\r\n";
+                }
+                else {
+                    const std::string& message = args[1];
 
-        client.output_buffer.append(reply);
+                    client.output_buffer += "$";
+                    client.output_buffer += std::to_string(message.size());
+                    client.output_buffer += "\r\n";
+                    client.output_buffer += message;
+                    client.output_buffer += "\r\n";
+                }
+            }
+            else if (command == "SET") {
+                if (args.size() != 3) {
+                    client.output_buffer += "-ERR wrong number of arguments for 'set' command\r\n"; 
+                }
+                else {
+                    server.database[args[1]] = args[2];
+                    client.output_buffer += "+OK\r\n";
+                }
+            }
+            else if (command == "GET") {
+                if (args.size() != 2) {
+                    client.output_buffer +=
+                        "-ERR wrong number of arguments for 'get' command\r\n";
+                }
+                else {
+                    auto it = server.database.find(args[1]);
 
-        client.input_buffer.erase(0, frame_size);
+                    if (it == server.database.end()) {
+                        client.output_buffer += "$-1\r\n";
+                    }
+                    else {
+                        const std::string& value = it->second;
+
+                        client.output_buffer += "$";
+                        client.output_buffer += std::to_string(value.size());
+                        client.output_buffer += "\r\n";
+                        client.output_buffer += value;
+                        client.output_buffer += "\r\n";
+                    }
+                }
+            }
+            else {
+                client.output_buffer += "-ERR unknown command\r\n";
+            }
+        }
+
+        client.input_buffer.erase(0, consumed);
     }
+
+    return true;
 }
 
-
-WriteStatus flush_output(int fd, ClientState& client)
-{
+WriteStatus flush_output(int fd, ClientState& client) {
     while (client.output_offset < client.output_buffer.size()) {
 
         const char* remainingData = client.output_buffer.data() + client.output_offset;
@@ -184,8 +254,7 @@ bool update_client_events(int epoll_fd, int client_fd, const ClientState& client
 }
 
 
-int main()
-{
+int main() {
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
 
     if (server_fd == -1) {
@@ -240,6 +309,8 @@ int main()
 
     std::cout << "Server listening on port 1234\n";
 
+    ServerState server;
+
     while (true) {
 
         int n = epoll_wait(epoll_fd, events, 64, -1);
@@ -257,7 +328,6 @@ int main()
             int ready_fd = events[i].data.fd;
             std::uint32_t ready_events = events[i].events;
 
-            // Handle new connections.
             if (ready_fd == server_fd) {
 
                 while (true) {
@@ -310,7 +380,6 @@ int main()
                 continue;
             }
 
-            // Find the state belonging to this client.
             auto it = clients.find(ready_fd);
 
             if (it == clients.end()) {
@@ -321,7 +390,6 @@ int main()
 
             bool alive = true;
 
-            // Handle socket errors.
             if (ready_events & EPOLLERR) {
                 int socket_error = 0;
                 socklen_t error_size = sizeof(socket_error);
@@ -336,7 +404,6 @@ int main()
                 alive = false;
             }
 
-            // Handle incoming data.
             if (alive &&
                 (ready_events & (EPOLLIN | EPOLLRDHUP | EPOLLHUP))) {
 
@@ -359,7 +426,7 @@ int main()
                             buffer, bytes_read
                         );
 
-                        if (!process_input_buffer(client, ready_fd)) {
+                        if (!process_input_buffer(client, ready_fd, server)) {
                             std::cerr << "Invalid client request\n";
                             alive = false;
                             break;
@@ -391,7 +458,6 @@ int main()
                 }
             }
 
-            // Attempt to send pending responses.
             if (alive &&
                 client.output_offset < client.output_buffer.size()) {
 
@@ -405,7 +471,6 @@ int main()
                 }
             }
 
-            // Clean up disconnected or failed clients.
             if (!alive) {
 
                 epoll_ctl(
@@ -421,7 +486,6 @@ int main()
                 continue;
             }
 
-            // Update the client's epoll interest list.
             if (!update_client_events(
                     epoll_fd, ready_fd, client)) {
 
