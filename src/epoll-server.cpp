@@ -173,8 +173,7 @@ bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
             }
             else if (command == "GET") {
                 if (args.size() != 2) {
-                    client.output_buffer +=
-                        "-ERR wrong number of arguments for 'get' command\r\n";
+                    client.output_buffer += "-ERR wrong number of arguments for 'get' command\r\n";
                 }
                 else {
                     auto it = server.database.find(args[1]);
@@ -191,6 +190,21 @@ bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
                         client.output_buffer += value;
                         client.output_buffer += "\r\n";
                     }
+                }
+            }
+            else if (command == "DEL") {
+                if (args.size() < 2) {
+                    client.output_buffer += "-ERR wrong number of arguments for 'del' command\r\n";
+                }
+                else {
+                    std::size_t deleted = 0;
+
+                    for (std::size_t i = 1; i < args.size(); i++) {
+                        deleted += server.database.erase(args[i]);
+                    }
+                    client.output_buffer += ":";
+                    client.output_buffer += std::to_string(deleted) ;
+                    client.output_buffer += "\r\n";
                 }
             }
             else {
