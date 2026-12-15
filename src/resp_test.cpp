@@ -1,29 +1,41 @@
 #include "resp.hpp"
 #include <iostream>
-#include <vector>
 #include <string>
 
-
 int main() {
-    std::string buffer =
-        "*3\r\n"
-        "$3\r\nSET\r\n"
-        "$4\r\nname\r\n"
-        "$6\r\nBanana\r\n";
-
-    std::vector<std::string> args;
+    std::string value;
     std::size_t next_pos = 0;
 
-    ParseStatus status = parse_command(buffer, args, next_pos);
+    std::string valid = "$1048576\r\n";
+    std::string invalid = "$1048577\r\n";
 
-    if (status != ParseStatus::Complete) {
-        std::cout << "Parsing failed\n";
-        return 1;
-    }
+    ParseStatus status = parse_bulk_string(valid, 0, value, next_pos);
 
-    for (const auto& arg : args) {
-        std::cout << arg << '\n';
-    }
+    std::cout << "Valid bulk length: "
+              << (status == ParseStatus::Incomplete ? "PASS" : "FAIL")
+              << '\n';
 
-    std::cout << "Next position: " << next_pos << '\n';
+    status = parse_bulk_string(invalid, 0, value, next_pos);
+
+    std::cout << "Invalid bulk length: "
+              << (status == ParseStatus::Error ? "PASS" : "FAIL")
+              << '\n';
+
+    std::string valid_array = "*1024\r\n";
+    std::string invalid_array = "*1025\r\n";
+
+    std::size_t element_count = 0;
+    next_pos = 0;
+
+    status = parse_array_header(valid_array, element_count, next_pos);
+
+    std::cout << "Valid array length: "
+              << (status == ParseStatus::Complete ? "PASS" : "FAIL")
+              << '\n';
+
+    status = parse_array_header(invalid_array, element_count, next_pos);
+
+    std::cout << "Invalid array length: "
+              << (status == ParseStatus::Error ? "PASS" : "FAIL")
+              << '\n';
 }

@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cctype>
 
+constexpr std::size_t MAX_CLIENT_INPUT_BUFFER = 4 * 1024 * 1024;
+constexpr std::size_t MAX_CLIENT_OUTPUT_BUFFER = 4 * 1024 * 1024;
 
 enum class ReadStatus {
     Data,
@@ -87,6 +89,10 @@ ReadStatus try_read(int fd, char* buffer, std::size_t capacity, std::size_t& byt
     }
 }
 
+
+std::size_t pending_output_size(const ClientState& client){
+    return client.output_buffer.size() - client.output_offset;
+}
 
 bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
     while (!client.input_buffer.empty()) {
@@ -210,8 +216,11 @@ bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
             else {
                 client.output_buffer += "-ERR unknown command\r\n";
             }
+            if (pending_output_size(client) > MAX_CLIENT_OUTPUT_BUFFER) {
+                std::cerr << "Client Output buffer limit exceeded" << std::endl;
+                return false;
+            }
         }
-
         client.input_buffer.erase(0, consumed);
     }
 
@@ -266,7 +275,6 @@ bool update_client_events(int epoll_fd, int client_fd, const ClientState& client
     event.data.fd = client_fd;
     return epoll_ctl(epoll_fd, EPOLL_CTL_MOD, client_fd, &event) != -1;
 }
-
 
 int main() {
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -436,9 +444,15 @@ int main() {
 
                     if (status == ReadStatus::Data) {
 
-                        client.input_buffer.append(
-                            buffer, bytes_read
-                        );
+                        if (client.input_buffer.size() > MAX_CLIENT_INPUT_BUFFER ||
+                            bytes_read > MAX_CLIENT_INPUT_BUFFER - client.input_buffer.size()) {
+
+                            std::cerr << "Client input buffer limit exceeded\n";
+                            alive = false;
+                            break;
+                        }
+
+                        client.input_buffer.append(buffer, bytes_read);
 
                         if (!process_input_buffer(client, ready_fd, server)) {
                             std::cerr << "Invalid client request\n";

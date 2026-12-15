@@ -4,6 +4,11 @@
 #include <system_error>
 #include <utility>
 
+constexpr std::size_t MAX_BULK_STRING_SIZE = 1024 * 1024;
+constexpr std::size_t MAX_ARRAY_ELEMENTS = 1024;
+constexpr std::size_t MAX_COMMAND_SIZE = 4 * 1024 * 1024;
+
+
 std::size_t find_crlf(const std::string& buffer, std::size_t start)
 {
     return buffer.find("\r\n", start);
@@ -40,6 +45,10 @@ ParseStatus parse_array_header(
     auto result = std::from_chars(start, end, count);
 
     if (result.ec != std::errc{} || result.ptr != end) {
+        return ParseStatus::Error;
+    }
+
+    if (count > MAX_ARRAY_ELEMENTS) {
         return ParseStatus::Error;
     }
 
@@ -86,6 +95,10 @@ ParseStatus parse_bulk_string(
 
     std::size_t payload_start = crlf + 2;
 
+    if (count > MAX_BULK_STRING_SIZE){
+        return ParseStatus::Error;
+    }
+
     if (count > buffer.size() - payload_start) {
         return ParseStatus::Incomplete;
     }
@@ -124,6 +137,7 @@ ParseStatus parse_command(
         return status;
     }
 
+
     std::vector<std::string> temp_args;
 
     for (std::size_t i = 0; i < element_count; i++) {
@@ -136,6 +150,10 @@ ParseStatus parse_command(
 
         if (status != ParseStatus::Complete) {
             return status;
+        }
+
+        if (bulk_next_pos > MAX_COMMAND_SIZE) {
+            return ParseStatus::Error;
         }
 
         temp_args.push_back(std::move(value));
