@@ -21,6 +21,8 @@
 
 constexpr std::size_t MAX_CLIENT_INPUT_BUFFER = 4 * 1024 * 1024;
 constexpr std::size_t MAX_CLIENT_OUTPUT_BUFFER = 4 * 1024 * 1024;
+constexpr std::size_t HIGH_WATERMARK = 3 * 1024 * 1024;
+constexpr std::size_t LOW_WATERMARK = 1 * 1024 * 1024;
 
 enum class ReadStatus {
     Data,
@@ -33,6 +35,7 @@ struct ClientState{
     std::string input_buffer;
     std::string output_buffer;
     std::size_t output_offset = 0;
+    bool readPaused = false;
 };
 
 enum class WriteStatus{
@@ -67,6 +70,20 @@ bool set_nonblocking(int fd) {
     return true;
 }
 
+std::size_t pending_output_size(const ClientState& client){
+    return client.output_buffer.size() - client.output_offset;
+}
+
+void update_read_pause_state(ClientState& client) {
+    std::size_t pending = pending_output_size(client);
+    if (!client.readPaused && pending >= HIGH_WATERMARK) {
+        client.readPaused = true;
+    }
+    else if (client.readPaused && pending <= LOW_WATERMARK) {
+        client.readPaused = false;
+    }
+}
+
 
 ReadStatus try_read(int fd, char* buffer, std::size_t capacity, std::size_t& bytes_read) {
     bytes_read = 0;
@@ -87,11 +104,6 @@ ReadStatus try_read(int fd, char* buffer, std::size_t capacity, std::size_t& byt
         }
         return ReadStatus::Error;
     }
-}
-
-
-std::size_t pending_output_size(const ClientState& client){
-    return client.output_buffer.size() - client.output_offset;
 }
 
 bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
@@ -216,12 +228,17 @@ bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
             else {
                 client.output_buffer += "-ERR unknown command\r\n";
             }
-            if (pending_output_size(client) > MAX_CLIENT_OUTPUT_BUFFER) {
+        }
+        if (pending_output_size(client) > MAX_CLIENT_OUTPUT_BUFFER) {
                 std::cerr << "Client Output buffer limit exceeded" << std::endl;
                 return false;
             }
-        }
+        
         client.input_buffer.erase(0, consumed);
+        update_read_pause_state(client);
+        if (client.readPaused) {
+            break;
+        }
     }
 
     return true;
@@ -266,12 +283,18 @@ bool has_pending_output(const ClientState& client) {
     return client.output_offset < client.output_buffer.size();
 }
 
+
 bool update_client_events(int epoll_fd, int client_fd, const ClientState& client) {
     epoll_event event{};
-    event.events = EPOLLIN | EPOLLRDHUP;
+
+    event.events = EPOLLRDHUP;
+
+    if (!client.readPaused) {
+        event.events |= EPOLLIN;
+    }
     if (has_pending_output(client)) {
         event.events |= EPOLLOUT;
-    }
+    } 
     event.data.fd = client_fd;
     return epoll_ctl(epoll_fd, EPOLL_CTL_MOD, client_fd, &event) != -1;
 }
@@ -459,6 +482,9 @@ int main() {
                             alive = false;
                             break;
                         }
+                        if (client.readPaused) {
+                            break;
+                        }
 
                         continue;
                     }
@@ -486,36 +512,43 @@ int main() {
                 }
             }
 
-            if (alive &&
-                client.output_offset < client.output_buffer.size()) {
+            if (alive) {
 
-                WriteStatus write_status = flush_output(
-                    ready_fd, client
-                );
+                bool was_paused = client.readPaused;
 
-                if (write_status == WriteStatus::Error) {
-                    std::cerr << "Failed to send response\n";
-                    alive = false;
+                if (has_pending_output(client)) {
+
+                    WriteStatus write_status = flush_output(
+                        ready_fd, client
+                    );
+
+                    if (write_status == WriteStatus::Error) {
+                        std::cerr << "Failed to send response\n";
+                        alive = false;
+                    }
+                }
+
+                if (alive) {
+
+                    update_read_pause_state(client);
+
+                    if (was_paused && !client.readPaused) {
+
+                        if (!process_input_buffer(client, ready_fd, server)) {
+                            std::cerr << "Invalid buffered request\n";
+                            alive = false;
+                        }
+
+                        if (alive) {
+                            update_read_pause_state(client);
+                        }
+                    }
                 }
             }
-
             if (!alive) {
-
-                epoll_ctl(
-                    epoll_fd,
-                    EPOLL_CTL_DEL,
-                    ready_fd,
-                    nullptr
-                );
-
-                close(ready_fd);
-                clients.erase(it);
-
-                continue;
+                epoll_ctl(epoll_fd, EPOLL_CTL_DEL, ready_fd, nullptr);
             }
-
-            if (!update_client_events(
-                    epoll_fd, ready_fd, client)) {
+            if (!update_client_events(epoll_fd, ready_fd, client)) {
 
                 perror("epoll_ctl(MOD)");
 
