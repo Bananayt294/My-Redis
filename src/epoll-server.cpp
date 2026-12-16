@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstdio>
 
+#include "dispatcher.hpp"
+#include "database.hpp"
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -45,7 +47,7 @@ enum class WriteStatus{
 };
 
 struct ServerState {
-    std::unordered_map<std::string, std::string> database;
+    Database database;
 };
 
 constexpr std::size_t kMaxMessage = 4096;
@@ -131,104 +133,15 @@ bool process_input_buffer(ClientState& client, int fd, ServerState& server) {
             return false;
         }
 
-        if (args.empty()) {
-            client.output_buffer += "-ERR empty command\r\n";
-        }
-        else {
-            std::string command = args[0];
+        std::string response;
 
-            std::transform(
-                command.begin(),
-                command.end(),
-                command.begin(),
-                [](unsigned char c) {
-                    return static_cast<char>(std::toupper(c));
-                }
-            );
+        dispatch_command(
+            args,
+            server.database,
+            response
+        );
 
-            std::cout << "Client " << fd
-                      << " sent command: " << command << '\n';
-
-            if (command == "PING") {
-                if (args.size() == 1) {
-                    client.output_buffer += "+PONG\r\n";
-                }
-                else if (args.size() == 2) {
-                    const std::string& message = args[1];
-
-                    client.output_buffer += "$";
-                    client.output_buffer += std::to_string(message.size());
-                    client.output_buffer += "\r\n";
-                    client.output_buffer += message;
-                    client.output_buffer += "\r\n";
-                }
-                else {
-                    client.output_buffer += "-ERR wrong number of arguments for 'ping' command\r\n";
-                }
-            }
-            else if (command == "ECHO") {
-                if (args.size() != 2) {
-                    client.output_buffer += "-ERR wrong number of arguments for 'echo' command\r\n";
-                }
-                else {
-                    const std::string& message = args[1];
-
-                    client.output_buffer += "$";
-                    client.output_buffer += std::to_string(message.size());
-                    client.output_buffer += "\r\n";
-                    client.output_buffer += message;
-                    client.output_buffer += "\r\n";
-                }
-            }
-            else if (command == "SET") {
-                if (args.size() != 3) {
-                    client.output_buffer += "-ERR wrong number of arguments for 'set' command\r\n"; 
-                }
-                else {
-                    server.database[args[1]] = args[2];
-                    client.output_buffer += "+OK\r\n";
-                }
-            }
-            else if (command == "GET") {
-                if (args.size() != 2) {
-                    client.output_buffer += "-ERR wrong number of arguments for 'get' command\r\n";
-                }
-                else {
-                    auto it = server.database.find(args[1]);
-
-                    if (it == server.database.end()) {
-                        client.output_buffer += "$-1\r\n";
-                    }
-                    else {
-                        const std::string& value = it->second;
-
-                        client.output_buffer += "$";
-                        client.output_buffer += std::to_string(value.size());
-                        client.output_buffer += "\r\n";
-                        client.output_buffer += value;
-                        client.output_buffer += "\r\n";
-                    }
-                }
-            }
-            else if (command == "DEL") {
-                if (args.size() < 2) {
-                    client.output_buffer += "-ERR wrong number of arguments for 'del' command\r\n";
-                }
-                else {
-                    std::size_t deleted = 0;
-
-                    for (std::size_t i = 1; i < args.size(); i++) {
-                        deleted += server.database.erase(args[i]);
-                    }
-                    client.output_buffer += ":";
-                    client.output_buffer += std::to_string(deleted) ;
-                    client.output_buffer += "\r\n";
-                }
-            }
-            else {
-                client.output_buffer += "-ERR unknown command\r\n";
-            }
-        }
+        client.output_buffer += response;
         if (pending_output_size(client) > MAX_CLIENT_OUTPUT_BUFFER) {
                 std::cerr << "Client Output buffer limit exceeded" << std::endl;
                 return false;
@@ -547,6 +460,10 @@ int main() {
             }
             if (!alive) {
                 epoll_ctl(epoll_fd, EPOLL_CTL_DEL, ready_fd, nullptr);
+
+                close(ready_fd);
+                clients.erase(it);
+                continue;
             }
             if (!update_client_events(epoll_fd, ready_fd, client)) {
 

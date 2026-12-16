@@ -1,0 +1,166 @@
+#include "dispatcher.hpp"
+
+#include <iostream>
+#include <string>
+#include <vector>
+#include <cstdlib>
+
+void expect_response(
+    Database& database,
+    std::string& response,
+    const std::string& test_name,
+    const std::vector<std::string>& args,
+    const std::string& expected
+) {
+    dispatch_command(args, database, response);
+
+    if (response != expected) {
+        std::cerr << "[FAIL] " << test_name << '\n';
+        std::cerr << "Expected: " << expected;
+        std::cerr << "Received: " << response << '\n';
+        std::exit(EXIT_FAILURE);
+    }
+
+    std::cout << "[PASS] " << test_name << '\n';
+}
+
+int main() {
+    Database database;
+    std::string response = "old response";
+
+    // PING
+    expect_response(
+        database, response, "PING",
+        {"PING"}, "+PONG\r\n"
+    );
+
+    expect_response(
+        database, response, "PING with message",
+        {"PING", "Hello"}, "$5\r\nHello\r\n"
+    );
+
+    // ECHO
+    expect_response(
+        database, response, "ECHO",
+        {"ECHO", "Hello"}, "$5\r\nHello\r\n"
+    );
+
+    // SET
+    expect_response(
+        database, response, "SET",
+        {"SET", "name", "Akash"}, "+OK\r\n"
+    );
+
+    // GET
+    expect_response(
+        database, response, "GET existing key",
+        {"GET", "name"}, "$5\r\nAkash\r\n"
+    );
+
+    expect_response(
+        database, response, "GET missing key",
+        {"GET", "missing"}, "$-1\r\n"
+    );
+
+    // SET overwrites existing values
+    expect_response(
+        database, response, "SET overwrite",
+        {"SET", "name", "Banana"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "GET overwritten key",
+        {"GET", "name"}, "$6\r\nBanana\r\n"
+    );
+
+    // DEL
+    expect_response(
+        database, response, "DEL existing key",
+        {"DEL", "name"}, ":1\r\n"
+    );
+
+    expect_response(
+        database, response, "GET after DEL",
+        {"GET", "name"}, "$-1\r\n"
+    );
+
+    expect_response(
+        database, response, "DEL missing key",
+        {"DEL", "missing"}, ":0\r\n"
+    );
+
+    // Multiple key deletion
+    expect_response(
+        database, response, "SET first key",
+        {"SET", "a", "1"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "SET second key",
+        {"SET", "b", "2"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "DEL multiple keys",
+        {"DEL", "a", "b", "missing"}, ":2\r\n"
+    );
+
+    // Case insensitivity
+    expect_response(
+        database, response, "Lowercase PING",
+        {"ping"}, "+PONG\r\n"
+    );
+
+    expect_response(
+        database, response, "Mixed-case ECHO",
+        {"eChO", "Test"}, "$4\r\nTest\r\n"
+    );
+
+    // Invalid argument counts
+    expect_response(
+        database, response, "SET missing argument",
+        {"SET", "name"},
+        "-ERR wrong number of arguments for 'set' command\r\n"
+    );
+
+    expect_response(
+        database, response, "PING too many arguments",
+        {"PING", "a", "b"},
+        "-ERR wrong number of arguments for 'ping' command\r\n"
+    );
+
+    expect_response(
+        database, response, "ECHO missing argument",
+        {"ECHO"},
+        "-ERR wrong number of arguments for 'echo' command\r\n"
+    );
+
+    expect_response(
+        database, response, "GET missing argument",
+        {"GET"},
+        "-ERR wrong number of arguments for 'get' command\r\n"
+    );
+
+    expect_response(
+        database, response, "DEL missing argument",
+        {"DEL"},
+        "-ERR wrong number of arguments for 'del' command\r\n"
+    );
+
+    // Empty and unknown commands
+    expect_response(
+        database, response, "Empty command",
+        {},
+        "-ERR empty command\r\n"
+    );
+
+    expect_response(
+        database, response, "Unknown command",
+        {"UNKNOWN"},
+        "-ERR unknown command\r\n"
+    );
+
+    std::cout << "\nAll dispatcher tests passed!\n";
+
+    return 0;
+}
