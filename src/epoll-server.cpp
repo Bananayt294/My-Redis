@@ -221,8 +221,7 @@ int main() {
 
     int val = 1;
 
-    if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR,
-                   &val, sizeof(val)) == -1) {
+    if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) == -1) {
         die("setsockopt()");
     }
 
