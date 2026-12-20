@@ -85,6 +85,30 @@ void dispatch_command(
             }
         }
     }
+    else if (command == "INCR") {
+        if (args.size() != 2) {
+            response = "-ERR wrong number of arguments for 'incr' command\r\n";
+        }
+        else {
+            IncrementResult result = database.increment(args[1]);
+
+            switch (result.status) {
+                case IncrementStatus::Success:
+                    response = ":";
+                    response += std::to_string(result.value);
+                    response += "\r\n";
+                    break;
+                
+                case IncrementStatus::NotInteger:
+                    response = "-ERR value is not an integer or out of range\r\n";
+                    break;
+                
+                case IncrementStatus::Overflow:
+                    response = "-ERR increment or decrement would overflow\r\n";
+                    break;
+            }
+        }
+    }
     else if (command == "DEL") {
         if (args.size() < 2) {
             response = "-ERR wrong number of arguments for 'del' command\r\n";

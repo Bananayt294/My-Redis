@@ -1,7 +1,7 @@
 #pragma once
 
 #include "database.hpp"
-
+#include <signal.h>
 #include <cstdint>
 #include <cstddef>
 #include <string>
@@ -43,6 +43,11 @@ private:
 
     int server_fd_ = -1;
     int epoll_fd_ = -1;
+    int signal_fd_ = -1;
+    bool running_ = false;
+
+    sigset_t old_signal_mask_{};
+    bool signal_mask_saved_ = false;
 
     std::unordered_map<int, ClientState> clients_;
     Database database_;

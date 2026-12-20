@@ -1,5 +1,7 @@
 #include "dispatcher.hpp"
 
+#include <cstdint>
+#include <limits>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -116,6 +118,106 @@ int main() {
         {"eChO", "Test"}, "$4\r\nTest\r\n"
     );
 
+        // INCR
+
+    expect_response(
+        database, response, "INCR missing key",
+        {"INCR", "visits"}, ":1\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR existing key",
+        {"INCR", "visits"}, ":2\r\n"
+    );
+
+    expect_response(
+        database, response, "SET counter",
+        {"SET", "counter", "10"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR positive integer",
+        {"INCR", "counter"}, ":11\r\n"
+    );
+
+    expect_response(
+        database, response, "SET negative counter",
+        {"SET", "negative", "-5"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR negative integer",
+        {"INCR", "negative"}, ":-4\r\n"
+    );
+
+    expect_response(
+        database, response, "Lowercase INCR",
+        {"incr", "counter"}, ":12\r\n"
+    );
+
+    expect_response(
+        database, response, "SET non-integer value",
+        {"SET", "score", "hello"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR non-integer",
+        {"INCR", "score"},
+        "-ERR value is not an integer or out of range\r\n"
+    );
+
+    expect_response(
+        database, response, "GET after invalid INCR",
+        {"GET", "score"}, "$5\r\nhello\r\n"
+    );
+
+    expect_response(
+        database, response, "SET decimal value",
+        {"SET", "decimal", "10.5"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR decimal",
+        {"INCR", "decimal"},
+        "-ERR value is not an integer or out of range\r\n"
+    );
+
+    std::string max_value =
+        std::to_string(std::numeric_limits<std::int64_t>::max());
+
+    expect_response(
+        database, response, "SET maximum integer",
+        {"SET", "max", max_value}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR integer overflow",
+        {"INCR", "max"},
+        "-ERR increment or decrement would overflow\r\n"
+    );
+
+    expect_response(
+        database, response, "GET after overflow",
+        {"GET", "max"},
+        "$19\r\n" + max_value + "\r\n"
+    );
+
+    std::string min_value =
+        std::to_string(std::numeric_limits<std::int64_t>::min());
+
+    expect_response(
+        database, response, "SET minimum integer",
+        {"SET", "min", min_value}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR minimum integer",
+        {"INCR", "min"},
+        ":" + std::to_string(
+            std::numeric_limits<std::int64_t>::min() + 1
+        ) + "\r\n"
+    );
+
     // Invalid argument counts
     expect_response(
         database, response, "SET missing argument",
@@ -158,6 +260,18 @@ int main() {
         database, response, "Unknown command",
         {"UNKNOWN"},
         "-ERR unknown command\r\n"
+    );
+
+        expect_response(
+        database, response, "INCR missing argument",
+        {"INCR"},
+        "-ERR wrong number of arguments for 'incr' command\r\n"
+    );
+
+    expect_response(
+        database, response, "INCR too many arguments",
+        {"INCR", "visits", "extra"},
+        "-ERR wrong number of arguments for 'incr' command\r\n"
     );
 
     std::cout << "\nAll dispatcher tests passed!\n";

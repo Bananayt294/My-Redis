@@ -12,43 +12,95 @@
 #include <sys/epoll.h>
 #include <cerrno>
 #include <cstdio>
+#include <sys/signalfd.h>
 
-Server::Server(std::uint16_t port): port_(port) {};
+Server::Server(std::uint16_t port): port_(port) {}
 
 Server::~Server() {
+    running_ = false;
+
     for (const auto& entry : clients_) {
         close(entry.first);
     }
-    if (epoll_fd_ != -1) {
-        close(epoll_fd_);
+
+    clients_.clear();
+
+    if (signal_fd_ != -1) {
+        close(signal_fd_);
+        signal_fd_ = -1;
     }
+
     if (server_fd_ != -1) {
         close(server_fd_);
+        server_fd_ = -1;
     }
-};
+
+    if (epoll_fd_ != -1) {
+        close(epoll_fd_);
+        epoll_fd_ = -1;
+    }
+
+    if (signal_mask_saved_) {
+        if (sigprocmask(SIG_SETMASK, &old_signal_mask_, nullptr) == -1) {
+            perror("sigprocmask restore");
+        }
+
+        signal_mask_saved_ = false;
+    }
+}
 
 bool Server::start() {
+
+    if (running_ || server_fd_ != -1 || epoll_fd_ != -1 || signal_fd_ != -1) {
+        std::cerr << "Server has already been started or initialized\n";
+        return false;
+    }
+
+    auto fail_start = [this]() {
+        if (signal_fd_ != -1) {
+            close(signal_fd_);
+            signal_fd_ = -1;
+        }
+
+        if (signal_mask_saved_) {
+            if (sigprocmask(SIG_SETMASK, &old_signal_mask_, nullptr) == -1) {
+                perror("sigprocmask restore");
+            } else {
+                signal_mask_saved_ = false;
+            }
+        }
+
+        if (epoll_fd_ != -1) {
+            close(epoll_fd_);
+            epoll_fd_ = -1;
+        }
+
+        if (server_fd_ != -1) {
+            close(server_fd_);
+            server_fd_ = -1;
+        }
+
+        running_ = false;
+        return false;
+    };
 
     server_fd_ = socket(AF_INET, SOCK_STREAM, 0);
 
     if (server_fd_ == -1) {
         perror("socket");
-        return false;
+        return fail_start();
     }
 
     int opt = 1;
 
-    if (setsockopt(server_fd_,SOL_SOCKET,SO_REUSEADDR,&opt,sizeof(opt)) == -1) {
+    if (setsockopt(server_fd_, SOL_SOCKET, SO_REUSEADDR,
+                   &opt, sizeof(opt)) == -1) {
         perror("setsockopt");
-        close(server_fd_);
-        server_fd_ = -1;
-        return false;
+        return fail_start();
     }
 
     if (!set_nonblocking(server_fd_)) {
-        close(server_fd_);
-        server_fd_ = -1;
-        return false;
+        return fail_start();
     }
 
     sockaddr_in addr{};
@@ -62,27 +114,20 @@ bool Server::start() {
             reinterpret_cast<sockaddr*>(&addr),
             sizeof(addr)
         ) == -1) {
-
         perror("bind");
-        close(server_fd_);
-        server_fd_ = -1;
-        return false;
+        return fail_start();
     }
 
     if (listen(server_fd_, SOMAXCONN) == -1) {
         perror("listen");
-        close(server_fd_);
-        server_fd_ = -1;
-        return false;
+        return fail_start();
     }
 
     epoll_fd_ = epoll_create1(EPOLL_CLOEXEC);
 
     if (epoll_fd_ == -1) {
         perror("epoll_create1");
-        close(server_fd_);
-        server_fd_ = -1;
-        return false;
+        return fail_start();
     }
 
     epoll_event server_event{};
@@ -90,24 +135,72 @@ bool Server::start() {
     server_event.events = EPOLLIN;
     server_event.data.fd = server_fd_;
 
-    if (epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, server_fd_, &server_event) == -1) {
-
-        perror("epoll_ctl");
-
-        close(epoll_fd_);
-        close(server_fd_);
-
-        epoll_fd_ = -1;
-        server_fd_ = -1;
-
-        return false;
+    if (epoll_ctl(
+            epoll_fd_,
+            EPOLL_CTL_ADD,
+            server_fd_,
+            &server_event
+        ) == -1) {
+        perror("epoll_ctl server");
+        return fail_start();
     }
 
-    std::cout << "MyRedis listening on port " << port_ << '\n';
+    sigset_t signal_set;
+
+    if (sigemptyset(&signal_set) == -1) {
+        perror("sigemptyset");
+        return fail_start();
+    }
+
+    if (sigaddset(&signal_set, SIGINT) == -1 ||
+        sigaddset(&signal_set, SIGTERM) == -1) {
+        perror("sigaddset");
+        return fail_start();
+    }
+
+    if (sigprocmask(
+            SIG_BLOCK,
+            &signal_set,
+            &old_signal_mask_
+        ) == -1) {
+        perror("sigprocmask");
+        return fail_start();
+    }
+
+    signal_mask_saved_ = true;
+
+    signal_fd_ = signalfd(
+        -1,
+        &signal_set,
+        SFD_NONBLOCK | SFD_CLOEXEC
+    );
+
+    if (signal_fd_ == -1) {
+        perror("signalfd");
+        return fail_start();
+    }
+
+    epoll_event signal_event{};
+
+    signal_event.events = EPOLLIN;
+    signal_event.data.fd = signal_fd_;
+
+    if (epoll_ctl(
+            epoll_fd_,
+            EPOLL_CTL_ADD,
+            signal_fd_,
+            &signal_event
+        ) == -1) {
+        perror("epoll_ctl signal");
+        return fail_start();
+    }
+
+    running_ = true;
+
+    std::cout << "MyRedis listening on port " << port_ << std::endl;
 
     return true;
 }
-
 
 bool Server::set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -273,7 +366,7 @@ void Server::run() {
 
     epoll_event events[MAX_EVENTS]{};
 
-    while (true) {
+    while (running_) {
         int n = epoll_wait(epoll_fd_, events, MAX_EVENTS, -1);
         if (n == -1) {
             if (errno == EINTR) {
@@ -287,7 +380,46 @@ void Server::run() {
             int ready_fd = events[i].data.fd;
 
             std::uint32_t ready_events = events[i].events;
+            if (ready_fd == signal_fd_) {
+                signalfd_siginfo signal_info{};
 
+                while (true) {
+                    ssize_t bytes_read = read(
+                        signal_fd_, 
+                        &signal_info,
+                        sizeof(signal_info)
+                    );
+
+                    if (bytes_read == sizeof(signal_info)) {
+                        if (signal_info.ssi_signo == SIGINT) {
+                            std::cout << " Received SIGINT, Shutting Down..." << std::endl;
+                        }
+                        else if (signal_info.ssi_signo == SIGTERM) {
+                            std::cout << " Received SIGTERM, Shutting Down..." << std::endl;
+                        }
+
+                        running_ = false;
+                        break;
+                    }
+
+                    if (bytes_read == -1 && 
+                        (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                            break;
+                    }
+
+                    if (bytes_read == -1) {
+                        perror("read signalfd");
+                    }
+                    else{
+                        std::cerr << "Unexpected signalfd read size" << std::endl;
+                    }
+
+                    running_ = false;
+                    break;
+                }
+                
+                break;
+            }
             if (ready_fd == server_fd_) {
                 while (true) {
                     int client_fd = accept(server_fd_, nullptr, nullptr);
