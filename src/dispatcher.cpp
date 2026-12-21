@@ -90,20 +90,44 @@ void dispatch_command(
             response = "-ERR wrong number of arguments for 'incr' command\r\n";
         }
         else {
-            IncrementResult result = database.increment(args[1]);
+            IntegerResult result = database.increment(args[1]);
 
             switch (result.status) {
-                case IncrementStatus::Success:
+                case IntegerStatus::Success:
                     response = ":";
                     response += std::to_string(result.value);
                     response += "\r\n";
                     break;
                 
-                case IncrementStatus::NotInteger:
+                case IntegerStatus::NotInteger:
                     response = "-ERR value is not an integer or out of range\r\n";
                     break;
                 
-                case IncrementStatus::Overflow:
+                case IntegerStatus::OutOfRange:
+                    response = "-ERR increment or decrement would overflow\r\n";
+                    break;
+            }
+        }
+    }
+    else if (command == "DECR") {
+        if (args.size() != 2) {
+            response = "-ERR wrong number of arguments for 'decr' command\r\n";
+        } 
+        else {
+            IntegerResult result = database.decrement(args[1]);
+
+            switch (result.status) {
+                case IntegerStatus::Success:
+                    response = ":";
+                    response += std::to_string(result.value);
+                    response += "\r\n";
+                    break;
+                
+                case IntegerStatus::NotInteger:
+                    response = "-ERR value is not an integer or out of range\r\n";
+                    break;
+                
+                case IntegerStatus::OutOfRange:
                     response = "-ERR increment or decrement would overflow\r\n";
                     break;
             }

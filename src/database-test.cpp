@@ -49,5 +49,104 @@ int main() {
     assert(empty.has_value());
     assert(empty->empty());
 
+    value = "10"
+    db.set(name, value);
+    auto result = db.increment(name);
+    assert(result.status == IntegerStatus::Success);
+    assert(result.value == 11);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == 11);
+
+    
+    value = "-5"
+    db.set(name, value);
+    auto result = db.increment(name);
+    assert(result.status == IntegerStatus::Success);
+    assert(result.value == -4);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == -4);
+    
+    value = "hello";
+    db.set(name, value);
+    auto result = db.increment(name);
+    assert(result.status == IntegerStatus::NotInteger);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "hello");
+    
+    
+    value = "10.5";
+    db.set(name, value);
+    auto result = db.increment(name);
+    assert(result.status == IntegerStatus::NotInteger);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "10.5");
+    
+    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::min()));
+    auto result = db.increment(name);
+    assert(result.status = IntegerResult::Success);
+
+    
+    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::max()));
+    auto result = db.increment(name);
+    assert(result.status = IntegerResult::OutOfRange);
+
+    value = "10"
+    db.set(name, value);
+    auto result = db.decrement(name);
+    assert(result.status == IntegerStatus::Success);
+    assert(result.value == 9);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == 9);
+
+
+    
+    value = "-5"
+    db.set(name, value);
+    auto result = db.decrement(name);
+    assert(result.status == IntegerStatus::Success);
+    assert(result.value == -6);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == -6);
+    
+    value = "hello";
+    db.set(name, value);
+    auto result = db.decrement(name);
+    assert(result.status == IntegerStatus::NotInteger);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "hello");
+    
+    
+    value = "10.5";
+    db.set(name, value);
+    auto result = db.decrement(name);
+    assert(result.status == IntegerStatus::NotInteger);
+    
+    auto stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "10.5");
+
+    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::min()));
+    auto result = db.decrement(name);
+    assert(result.status = IntegerStatus::OutOfRange);
+
+    
+    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::max()));
+    auto result = db.increment(name);
+    assert(result.status = IntegerStatus::Success);
+
     std::cout << "All database tests passed!\n";
 }

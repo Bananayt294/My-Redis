@@ -6,14 +6,14 @@
 #include <string>
 #include <unordered_map>
 
-enum class IncrementStatus {
+enum class IntegerStatus {
     Success,
     NotInteger,
-    Overflow
+    OutOfRange
 };
 
-struct IncrementResult {
-    IncrementStatus status;
+struct IntegerResult {
+    IntegerStatus status;
     std::int64_t value = 0;
 };
 
@@ -23,7 +23,9 @@ public:
     std::optional<std::string> get(const std::string& key) const;
     std::size_t erase(const std::string& key);
 
-    IncrementResult increment(const std::string& key);
+    IntegerResult increment(const std::string& key);
+    IntegerResult decrement(const std::string& key);
+    bool exists(const std::string& key) const;
 
 private:
     std::unordered_map<std::string, std::string> data_;

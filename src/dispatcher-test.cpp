@@ -274,6 +274,111 @@ int main() {
         "-ERR wrong number of arguments for 'incr' command\r\n"
     );
 
+    // DECR
+
+    expect_response(
+        database, response, "DECR missing key",
+        {"DECR", "decr_visits"}, ":-1\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR existing key",
+        {"DECR", "decr_visits"}, ":-2\r\n"
+    );
+
+    expect_response(
+        database, response, "SET decrement counter",
+        {"SET", "decr_counter", "10"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR positive integer",
+        {"DECR", "decr_counter"}, ":9\r\n"
+    );
+
+    expect_response(
+        database, response, "SET negative decrement counter",
+        {"SET", "negative_decr", "-5"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR negative integer",
+        {"DECR", "negative_decr"}, ":-6\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR zero",
+        {"SET", "zero_decr", "0"}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR zero value",
+        {"DECR", "zero_decr"}, ":-1\r\n"
+    );
+
+    expect_response(
+        database, response, "Lowercase DECR",
+        {"decr", "decr_counter"}, ":8\r\n"
+    );
+    
+    expect_response(
+    database, response, "DECR non-integer",
+    {"DECR", "score"},
+    "-ERR value is not an integer or out of range\r\n"
+);
+
+    expect_response(
+        database, response, "DECR decimal",
+        {"DECR", "decimal"},
+        "-ERR value is not an integer or out of range\r\n"
+    );
+
+    expect_response(
+        database, response, "GET after invalid DECR",
+        {"GET", "score"}, "$5\r\nhello\r\n"
+    );
+
+    expect_response(
+        database, response, "SET INT64_MIN",
+        {"SET", "decr_min", min_value}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR integer underflow",
+        {"DECR", "decr_min"},
+        "-ERR increment or decrement would overflow\r\n"
+    );
+
+    expect_response(
+        database, response, "GET after underflow",
+        {"GET", "decr_min"},
+        "$20\r\n" + min_value + "\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR INT64_MAX",
+        {"SET", "decr_max", max_value}, "+OK\r\n"
+    );
+
+    expect_response(
+        database, response, "DECR INT64_MAX successfully",
+        {"DECR", "decr_max"},
+        ":" + std::to_string(
+            std::numeric_limits<std::int64_t>::max() - 1
+        ) + "\r\n"
+    );
+
+    expect_response(
+    database, response, "DECR missing argument",
+    {"DECR"},
+    "-ERR wrong number of arguments for 'decr' command\r\n"
+);
+
+    expect_response(
+        database, response, "DECR too many arguments",
+        {"DECR", "visits", "extra"},
+        "-ERR wrong number of arguments for 'decr' command\r\n"
+    );
     std::cout << "\nAll dispatcher tests passed!\n";
 
     return 0;
