@@ -133,6 +133,9 @@ void dispatch_command(
             }
         }
     }
+    else if (command == "EXISTS") {
+        
+    }
     else if (command == "DEL") {
         if (args.size() < 2) {
             response = "-ERR wrong number of arguments for 'del' command\r\n";

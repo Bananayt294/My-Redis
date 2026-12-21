@@ -86,3 +86,13 @@ IntegerResult Database::decrement(const std::string& key) {
 
     return {IntegerStatus::Success, value};
 }
+
+// bool Database::exists(const std::string& key) {
+//     auto it = data_.find(key);
+//     if (it == data_.end()) {
+//         return true;
+//     }
+//     else{
+//         return false;
+//     }
+// }
