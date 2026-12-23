@@ -6,6 +6,7 @@
 #include <string>
 #include <limits>
 #include <cstdint>
+#include <thread>
 
 int main() {
     Database db;
@@ -349,6 +350,49 @@ int main() {
     // MGET must not create missing keys
 
     assert(!db.exists("nonexistent_key"));
+
+    db.set("john", "100");
+    assert(db.expire("john", 10));
+    assert(db.expire("jack", 30) == false);
+    db.set("jay", "100");
+    assert(db.expire("jay", 0));
+    db.set("joe", "100");
+    assert(db.expire("joe", -5));
+    assert(db.expire("joe", 5) == false);
+
+    
+    Database persist_db;
+
+    // Existing key with active expiration
+    persist_db.set("persist1", "hello");
+    assert(persist_db.expire("persist1", 60));
+
+    assert(persist_db.persist("persist1"));
+    assert(persist_db.ttl("persist1") == -1);
+
+    // Verify the value was preserved
+    auto value1 = persist_db.get("persist1");
+    assert(value1.has_value());
+    assert(*value1 == "hello");
+
+    // Existing key without expiration
+    assert(!persist_db.persist("persist1"));
+
+    // Missing key
+    assert(!persist_db.persist("does_not_exist"));
+
+    // Already-expired key
+    persist_db.set("persist_expired", "temporary");
+    assert(persist_db.expire("persist_expired", 1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    assert(!persist_db.persist("persist_expired"));
+
+    // Verify the expired key was deleted
+    assert(persist_db.get("persist_expired") == std::nullopt);
+    assert(persist_db.ttl("persist_expired") == -2);
+
     std::cout << "All database tests passed!\n";
 
     return 0;

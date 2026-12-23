@@ -1,6 +1,7 @@
 #include "database.hpp"
 #include <charconv>
 #include <limits>
+#include <thread>
 
 void Database::set(const std::string& key, const std::string& value) {
     data_.insert_or_assign(key, value);
@@ -120,4 +121,81 @@ void Database::set_many(const std::vector<std::pair<std::string, std::string>>& 
     for (const auto& [key, value] : entries) {
         set(key, value);
     }
+}
+
+bool Database::expire(const std::string& key, std::int64_t seconds) {
+    auto it = data_.find(key);
+
+    if (it == data_.end()) {
+        return false;
+    }
+
+    auto expiration_it = expirations_.find(key);
+    auto now = std::chrono::steady_clock::now();
+
+    if (expiration_it != expirations_.end() && expiration_it -> second <= now) {
+        data_.erase(it);
+        expirations_.erase(expiration_it);
+        return false;
+    }
+
+    if (seconds <= 0) {
+        data_.erase(it);
+
+        if (expiration_it != expirations_.end()) {
+            expirations_.erase(expiration_it);
+        }
+
+        return true;
+    }
+    expirations_.insert_or_assign(key, now + std::chrono::seconds(seconds));
+    return true;
+}
+
+std::int64_t Database::ttl(const std::string& key) {
+    auto it = data_.find(key);
+
+    if (it == data_.end()) {
+        return -2;
+    }
+    auto expiration_it = expirations_.find(key);
+
+    if (expiration_it == expirations_.end()) {
+        return -1;
+    }
+    
+    auto deadline = expiration_it -> second;
+    auto now = std::chrono::steady_clock::now();
+
+    if (deadline <= now) {
+        data_.erase(it);
+        expirations_.erase(expiration_it);
+        return -2;
+    }
+
+    auto remaining = deadline - now;
+    return std::chrono::duration_cast<std::chrono::seconds>(remaining).count();
+}
+
+bool Database::persist(const std::string& key) {
+    auto it = data_.find(key);
+
+    if (it == data_.end()) {
+        return false;
+    }
+    auto expiration_it = expirations_.find(key);
+
+    if (expiration_it == expirations_.end()) {
+        return false;
+    }
+    auto now = std::chrono::steady_clock::now();
+
+    if (expiration_it -> second <= now) {
+        data_.erase(it);
+        expirations_.erase(expiration_it);
+        return false;
+    }
+
+    expirations_.erase(expiration_it);
+    return true;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <optional>
@@ -38,6 +39,10 @@ public:
     ValueType type(const std::string& key) const;
     std::vector<std::optional<std::string>> get_many(const std::vector<std::string>& keys)const;
     void set_many(const std::vector<std::pair<std::string, std::string>>& entries);
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> expirations_;
+    bool expire(const std::string& key, std::int64_t seconds);
+    std::int64_t ttl(const std::string& key);
+    bool persist(const std::string& key);
 private:
     std::unordered_map<std::string, std::string> data_;
 };
