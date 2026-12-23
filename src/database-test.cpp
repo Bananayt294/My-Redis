@@ -1,7 +1,11 @@
+
 #include "database.hpp"
+
 #include <iostream>
 #include <cassert>
 #include <string>
+#include <limits>
+#include <cstdint>
 
 int main() {
     Database db;
@@ -9,21 +13,19 @@ int main() {
     std::string name = "Name";
     std::string value = "Akash";
 
-    // Test 1: Store a key
+    // CRUD tests
+
     db.set(name, value);
 
-    // Test 2: Retrieve an existing key
     auto result = db.get(name);
 
     assert(result.has_value());
     assert(*result == "Akash");
 
-    // Test 3: Retrieve a nonexistent key
     auto missing = db.get("NA");
 
     assert(!missing.has_value());
 
-    // Test 4: Overwrite an existing key
     value = "John";
     db.set(name, value);
 
@@ -32,16 +34,11 @@ int main() {
     assert(updated.has_value());
     assert(*updated == "John");
 
-    // Test 5: Delete an existing key
     assert(db.erase(name) == 1);
-
-    // Verify deletion
     assert(!db.get(name).has_value());
 
-    // Test 6: Delete a nonexistent key
     assert(db.erase(name) == 0);
 
-    // Test 7: Store an empty string
     db.set("empty", "");
 
     auto empty = db.get("empty");
@@ -49,104 +46,310 @@ int main() {
     assert(empty.has_value());
     assert(empty->empty());
 
-    value = "10"
-    db.set(name, value);
-    auto result = db.increment(name);
-    assert(result.status == IntegerStatus::Success);
-    assert(result.value == 11);
-    
-    auto stored = db.get(name);
-    assert(stored.has_value());
-    assert(*stored == 11);
+    IntegerResult arithmetic_result{};
 
-    
-    value = "-5"
-    db.set(name, value);
-    auto result = db.increment(name);
-    assert(result.status == IntegerStatus::Success);
-    assert(result.value == -4);
-    
     auto stored = db.get(name);
+
+    // INCR tests
+
+    value = "10";
+    db.set(name, value);
+
+    arithmetic_result = db.increment(name);
+
+    assert(arithmetic_result.status == IntegerStatus::Success);
+    assert(arithmetic_result.value == 11);
+
+    stored = db.get(name);
     assert(stored.has_value());
-    assert(*stored == -4);
-    
+    assert(*stored == "11");
+
+    value = "-5";
+    db.set(name, value);
+
+    arithmetic_result = db.increment(name);
+
+    assert(arithmetic_result.status == IntegerStatus::Success);
+    assert(arithmetic_result.value == -4);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "-4");
+
     value = "hello";
     db.set(name, value);
-    auto result = db.increment(name);
-    assert(result.status == IntegerStatus::NotInteger);
-    
-    auto stored = db.get(name);
+
+    arithmetic_result = db.increment(name);
+
+    assert(arithmetic_result.status == IntegerStatus::NotInteger);
+
+    stored = db.get(name);
     assert(stored.has_value());
     assert(*stored == "hello");
-    
-    
+
     value = "10.5";
     db.set(name, value);
-    auto result = db.increment(name);
-    assert(result.status == IntegerStatus::NotInteger);
-    
-    auto stored = db.get(name);
-    assert(stored.has_value());
-    assert(*stored == "10.5");
-    
-    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::min()));
-    auto result = db.increment(name);
-    assert(result.status = IntegerResult::Success);
 
-    
-    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::max()));
-    auto result = db.increment(name);
-    assert(result.status = IntegerResult::OutOfRange);
+    arithmetic_result = db.increment(name);
 
-    value = "10"
-    db.set(name, value);
-    auto result = db.decrement(name);
-    assert(result.status == IntegerStatus::Success);
-    assert(result.value == 9);
-    
-    auto stored = db.get(name);
-    assert(stored.has_value());
-    assert(*stored == 9);
+    assert(arithmetic_result.status == IntegerStatus::NotInteger);
 
-
-    
-    value = "-5"
-    db.set(name, value);
-    auto result = db.decrement(name);
-    assert(result.status == IntegerStatus::Success);
-    assert(result.value == -6);
-    
-    auto stored = db.get(name);
-    assert(stored.has_value());
-    assert(*stored == -6);
-    
-    value = "hello";
-    db.set(name, value);
-    auto result = db.decrement(name);
-    assert(result.status == IntegerStatus::NotInteger);
-    
-    auto stored = db.get(name);
-    assert(stored.has_value());
-    assert(*stored == "hello");
-    
-    
-    value = "10.5";
-    db.set(name, value);
-    auto result = db.decrement(name);
-    assert(result.status == IntegerStatus::NotInteger);
-    
-    auto stored = db.get(name);
+    stored = db.get(name);
     assert(stored.has_value());
     assert(*stored == "10.5");
 
-    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::min()));
-    auto result = db.decrement(name);
-    assert(result.status = IntegerStatus::OutOfRange);
+    const std::string min_value =
+        std::to_string(std::numeric_limits<std::int64_t>::min());
 
-    
-    db.set(name, std::to_string(std::numeric_limits<std::int64_t>::max()));
-    auto result = db.increment(name);
-    assert(result.status = IntegerStatus::Success);
+    const std::string max_value =
+        std::to_string(std::numeric_limits<std::int64_t>::max());
 
+    db.set(name, min_value);
+
+    arithmetic_result = db.increment(name);
+
+    assert(arithmetic_result.status == IntegerStatus::Success);
+    assert(arithmetic_result.value ==
+           std::numeric_limits<std::int64_t>::min() + 1);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == std::to_string(
+        std::numeric_limits<std::int64_t>::min() + 1
+    ));
+
+    db.set(name, max_value);
+
+    arithmetic_result = db.increment(name);
+
+    assert(arithmetic_result.status == IntegerStatus::OutOfRange);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == max_value);
+
+    // DECR tests
+
+    value = "10";
+    db.set(name, value);
+
+    arithmetic_result = db.decrement(name);
+
+    assert(arithmetic_result.status == IntegerStatus::Success);
+    assert(arithmetic_result.value == 9);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "9");
+
+    value = "-5";
+    db.set(name, value);
+
+    arithmetic_result = db.decrement(name);
+
+    assert(arithmetic_result.status == IntegerStatus::Success);
+    assert(arithmetic_result.value == -6);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "-6");
+
+    value = "hello";
+    db.set(name, value);
+
+    arithmetic_result = db.decrement(name);
+
+    assert(arithmetic_result.status == IntegerStatus::NotInteger);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "hello");
+
+    value = "10.5";
+    db.set(name, value);
+
+    arithmetic_result = db.decrement(name);
+
+    assert(arithmetic_result.status == IntegerStatus::NotInteger);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == "10.5");
+
+    db.set(name, min_value);
+
+    arithmetic_result = db.decrement(name);
+
+    assert(arithmetic_result.status == IntegerStatus::OutOfRange);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == min_value);
+
+    db.set(name, max_value);
+
+    arithmetic_result = db.decrement(name);
+
+    assert(arithmetic_result.status == IntegerStatus::Success);
+    assert(arithmetic_result.value ==
+           std::numeric_limits<std::int64_t>::max() - 1);
+
+    stored = db.get(name);
+    assert(stored.has_value());
+    assert(*stored == std::to_string(
+        std::numeric_limits<std::int64_t>::max() - 1
+    ));
+
+    // EXISTS tests
+
+    db.set("username", "Akash");
+
+    assert(db.exists("username"));
+    assert(!db.exists("nonexistent"));
+    assert(db.exists("empty"));
+
+    // TYPE tests
+
+    assert(db.type("username") == ValueType::String);
+    assert(db.type("empty") == ValueType::String);
+
+    db.set("number", "123");
+
+    assert(db.type("number") == ValueType::String);
+    assert(db.type("nonexistent") == ValueType::None);
+
+        // MSET tests
+
+    db.set_many({
+        {"mset_name", "Akash"},
+        {"mset_age", "17"},
+        {"mset_country", "India"}
+    });
+
+    auto mset_name = db.get("mset_name");
+    auto mset_age = db.get("mset_age");
+    auto mset_country = db.get("mset_country");
+
+    assert(mset_name.has_value());
+    assert(*mset_name == "Akash");
+
+    assert(mset_age.has_value());
+    assert(*mset_age == "17");
+
+    assert(mset_country.has_value());
+    assert(*mset_country == "India");
+
+    // MSET overwrites existing values
+
+    db.set_many({
+        {"mset_name", "Banana"}
+    });
+
+    auto overwritten = db.get("mset_name");
+
+    assert(overwritten.has_value());
+    assert(*overwritten == "Banana");
+
+    // MSET handles empty values
+
+    db.set_many({
+        {"mset_empty", ""}
+    });
+
+    auto mset_empty = db.get("mset_empty");
+
+    assert(mset_empty.has_value());
+    assert(mset_empty->empty());
+
+    // MSET duplicate keys: last value wins
+
+    db.set_many({
+        {"duplicate", "first"},
+        {"duplicate", "second"},
+        {"duplicate", "third"}
+    });
+
+    auto duplicate = db.get("duplicate");
+
+    assert(duplicate.has_value());
+    assert(*duplicate == "third");
+
+    // MGET tests
+
+    // Retrieve one key
+
+    auto single_result = db.get_many({"mset_name"});
+
+    assert(single_result.size() == 1);
+    assert(single_result[0].has_value());
+    assert(*single_result[0] == "Banana");
+
+    // Retrieve multiple keys
+
+    auto multiple_result = db.get_many({
+        "mset_name",
+        "mset_age",
+        "mset_country"
+    });
+
+    assert(multiple_result.size() == 3);
+
+    assert(*multiple_result[0] == "Banana");
+    assert(*multiple_result[1] == "17");
+    assert(*multiple_result[2] == "India");
+
+    // Retrieve missing keys
+
+    auto missing_result = db.get_many({
+        "mset_name",
+        "nonexistent_key"
+    });
+
+    assert(missing_result.size() == 2);
+    assert(missing_result[0].has_value());
+    assert(!missing_result[1].has_value());
+
+    // Preserve requested order
+
+    auto ordered_result = db.get_many({
+        "mset_country",
+        "mset_name",
+        "mset_age"
+    });
+
+    assert(*ordered_result[0] == "India");
+    assert(*ordered_result[1] == "Banana");
+    assert(*ordered_result[2] == "17");
+
+    // Handle duplicate keys
+
+    auto duplicate_result = db.get_many({
+        "mset_name",
+        "mset_name"
+    });
+
+    assert(duplicate_result.size() == 2);
+    assert(*duplicate_result[0] == "Banana");
+    assert(*duplicate_result[1] == "Banana");
+
+    // Handle empty strings
+
+    auto empty_result = db.get_many({"mset_empty"});
+
+    assert(empty_result.size() == 1);
+    assert(empty_result[0].has_value());
+    assert(empty_result[0]->empty());
+
+    // Empty input
+
+    auto no_results = db.get_many({});
+
+    assert(no_results.empty());
+
+    // MGET must not create missing keys
+
+    assert(!db.exists("nonexistent_key"));
     std::cout << "All database tests passed!\n";
+
+    return 0;
 }

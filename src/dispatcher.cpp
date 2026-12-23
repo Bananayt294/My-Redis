@@ -1,3 +1,4 @@
+
 #include "dispatcher.hpp"
 
 #include <algorithm>
@@ -85,6 +86,53 @@ void dispatch_command(
             }
         }
     }
+    else if (command == "MGET") {
+        if (args.size() < 2) {
+            response = "-ERR wrong number of arguments for 'mget' command\r\n";
+        }
+        else{
+            std::vector<std::string> keys;
+            keys.reserve(args.size() - 1);
+
+            for (std::size_t i = 1; i < args.size(); i++) {
+                keys.push_back(args[i]);
+            }
+
+            auto values = database.get_many(keys);
+            response += "*";
+            response += std::to_string(values.size());
+            response += "\r\n";
+
+            for (const auto& value : values) {
+                if (!value.has_value()) {
+                    response += "$-1\r\n";
+                }
+                else{
+                    response += "$";
+                    response += std::to_string(value -> size());
+                    response += "\r\n";
+                    response += *value;
+                    response += "\r\n";
+                }
+            }
+       }
+    }
+    else if (command == "MSET") {
+        if (args.size() < 3 || (args.size() - 1) % 2 != 0) {
+            response = "-ERR wrong number of arguments for 'mset' command\r\n";
+        }
+        else {
+            std::vector<std::pair<std::string, std::string>> entries;
+            entries.reserve((args.size() - 1) / 2);
+
+            for (std::size_t i = 1; i < args.size(); i+=2) {
+                entries.emplace_back(args[i], args[i + 1]);
+            }
+
+            database.set_many(entries);
+            response += "+OK\r\n";
+        }
+    }
     else if (command == "INCR") {
         if (args.size() != 2) {
             response = "-ERR wrong number of arguments for 'incr' command\r\n";
@@ -94,15 +142,13 @@ void dispatch_command(
 
             switch (result.status) {
                 case IntegerStatus::Success:
-                    response = ":";
-                    response += std::to_string(result.value);
-                    response += "\r\n";
+                    response = ":" + std::to_string(result.value) + "\r\n";
                     break;
-                
+
                 case IntegerStatus::NotInteger:
                     response = "-ERR value is not an integer or out of range\r\n";
                     break;
-                
+
                 case IntegerStatus::OutOfRange:
                     response = "-ERR increment or decrement would overflow\r\n";
                     break;
@@ -112,29 +158,24 @@ void dispatch_command(
     else if (command == "DECR") {
         if (args.size() != 2) {
             response = "-ERR wrong number of arguments for 'decr' command\r\n";
-        } 
+        }
         else {
             IntegerResult result = database.decrement(args[1]);
 
             switch (result.status) {
                 case IntegerStatus::Success:
-                    response = ":";
-                    response += std::to_string(result.value);
-                    response += "\r\n";
+                    response = ":" + std::to_string(result.value) + "\r\n";
                     break;
-                
+
                 case IntegerStatus::NotInteger:
                     response = "-ERR value is not an integer or out of range\r\n";
                     break;
-                
+
                 case IntegerStatus::OutOfRange:
                     response = "-ERR increment or decrement would overflow\r\n";
                     break;
             }
         }
-    }
-    else if (command == "EXISTS") {
-        
     }
     else if (command == "DEL") {
         if (args.size() < 2) {
@@ -147,9 +188,41 @@ void dispatch_command(
                 deleted += database.erase(args[i]);
             }
 
-            response = ":";
-            response += std::to_string(deleted);
-            response += "\r\n";
+            response = ":" + std::to_string(deleted) + "\r\n";
+        }
+    }
+    else if (command == "EXISTS") {
+        if (args.size() < 2) {
+            response = "-ERR wrong number of arguments for 'exists' command\r\n";
+        }
+        else {
+            std::size_t count = 0;
+
+            for (std::size_t i = 1; i < args.size(); i++) {
+                if (database.exists(args[i])) {
+                    count++;
+                }
+            }
+
+            response = ":" + std::to_string(count) + "\r\n";
+        }
+    }
+    else if (command == "TYPE") {
+        if (args.size() != 2) {
+            response = "-ERR wrong number of arguments for 'type' command\r\n";
+        }
+        else {
+            ValueType value_type = database.type(args[1]);
+
+            switch (value_type) {
+                case ValueType::String:
+                    response = "+string\r\n";
+                    break;
+
+                case ValueType::None:
+                    response = "+none\r\n";
+                    break;
+            }
         }
     }
     else {

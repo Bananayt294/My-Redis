@@ -5,6 +5,9 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
+#include <utility>
+
 
 enum class IntegerStatus {
     Success,
@@ -17,6 +20,11 @@ struct IntegerResult {
     std::int64_t value = 0;
 };
 
+enum class ValueType {
+    String,
+    None
+};
+
 class Database {
 public:
     void set(const std::string& key, const std::string& value);
@@ -25,8 +33,11 @@ public:
 
     IntegerResult increment(const std::string& key);
     IntegerResult decrement(const std::string& key);
-    bool exists(const std::string& key) const;
 
+    bool exists(const std::string& key) const;
+    ValueType type(const std::string& key) const;
+    std::vector<std::optional<std::string>> get_many(const std::vector<std::string>& keys)const;
+    void set_many(const std::vector<std::pair<std::string, std::string>>& entries);
 private:
     std::unordered_map<std::string, std::string> data_;
 };

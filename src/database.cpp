@@ -87,12 +87,37 @@ IntegerResult Database::decrement(const std::string& key) {
     return {IntegerStatus::Success, value};
 }
 
-// bool Database::exists(const std::string& key) {
-//     auto it = data_.find(key);
-//     if (it == data_.end()) {
-//         return true;
-//     }
-//     else{
-//         return false;
-//     }
-// }
+ bool Database::exists(const std::string& key)const {
+     auto it = data_.find(key);
+     if (it != data_.end()) {
+         return true;
+     }
+     else{
+         return false;
+     }
+}
+
+ValueType Database::type(const std::string& key) const {
+    if (exists(key)) {
+        return ValueType::String;
+    }
+    else{
+        return ValueType::None;
+    }
+}
+
+std::vector<std::optional<std::string>> Database::get_many(const std::vector<std::string>& keys)const {
+    std::vector<std::optional<std::string>> values;
+    values.reserve(keys.size());
+
+    for (auto& key : keys) {
+        values.push_back(get(key));
+    }
+    return values;
+}
+
+void Database::set_many(const std::vector<std::pair<std::string, std::string>>& entries) {
+    for (const auto& [key, value] : entries) {
+        set(key, value);
+    }
+}

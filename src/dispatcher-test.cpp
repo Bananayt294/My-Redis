@@ -1,5 +1,6 @@
 #include "dispatcher.hpp"
 
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <iostream>
@@ -182,8 +183,7 @@ int main() {
         "-ERR value is not an integer or out of range\r\n"
     );
 
-    std::string max_value =
-        std::to_string(std::numeric_limits<std::int64_t>::max());
+    std::string max_value = std::to_string(std::numeric_limits<std::int64_t>::max());
 
     expect_response(
         database, response, "SET maximum integer",
@@ -379,6 +379,161 @@ int main() {
         {"DECR", "visits", "extra"},
         "-ERR wrong number of arguments for 'decr' command\r\n"
     );
+
+    database.set("username", "Akash");
+    database.set("age", "17");
+    database.set("empty", "");
+
+    expect_response(
+        database, response, "EXISTS existing key",
+        {"EXISTS", "username"}, ":1\r\n"
+    );
+
+    expect_response(
+        database, response, "EXISTS missing key",
+        {"EXISTS", "missing"}, ":0\r\n"
+    );
+
+    expect_response(
+        database, response, "EXISTS multiple keys",
+        {"EXISTS", "username", "age", "missing"}, ":2\r\n"
+    );
+
+    expect_response(
+        database, response, "EXISTS duplicate keys",
+        {"EXISTS", "username", "username"}, ":2\r\n"
+    );
+
+    expect_response(
+        database, response, "EXISTS empty string",
+        {"EXISTS", "empty"}, ":1\r\n"
+    );
+
+    expect_response(
+        database, response, "EXISTS missing arguments",
+        {"EXISTS"},
+        "-ERR wrong number of arguments for 'exists' command\r\n"
+    );
+
+    expect_response(
+    database, response, "TYPE existing key",
+    {"TYPE", "username"}, "+string\r\n"
+);
+
+    expect_response(
+        database, response, "TYPE numeric string",
+        {"TYPE", "age"}, "+string\r\n"
+    );
+
+    expect_response(
+        database, response, "TYPE missing key",
+        {"TYPE", "missing"}, "+none\r\n"
+    );
+
+    expect_response(
+        database, response, "TYPE empty string",
+        {"TYPE", "empty"}, "+string\r\n"
+    );
+
+    expect_response(
+        database, response, "TYPE lowercase",
+        {"type", "username"}, "+string\r\n"
+    );
+
+    expect_response(
+        database, response, "TYPE missing arguments",
+        {"TYPE"},
+        "-ERR wrong number of arguments for 'type' command\r\n"
+    );
+
+    expect_response(
+        database, response, "TYPE extra arguments",
+        {"TYPE", "username", "age"},
+        "-ERR wrong number of arguments for 'type' command\r\n"
+    );
+
+    {
+    Database batch_db;
+
+    auto run = [&batch_db](std::vector<std::string> args) {
+        std::string response;
+        dispatch_command(args, batch_db, response);
+        return response;
+    };
+
+    // MSET: multiple key-value pairs
+    assert(run({"MSET", "a", "1", "b", "2"}) == "+OK\r\n");
+
+    // MGET: multiple existing keys
+    assert(
+        run({"MGET", "a", "b"}) ==
+        "*2\r\n"
+        "$1\r\n1\r\n"
+        "$1\r\n2\r\n"
+    );
+
+    // MGET: missing key
+    assert(
+        run({"MGET", "a", "missing"}) ==
+        "*2\r\n"
+        "$1\r\n1\r\n"
+        "$-1\r\n"
+    );
+
+    // MGET: duplicate keys
+    assert(
+        run({"MGET", "a", "a"}) ==
+        "*2\r\n"
+        "$1\r\n1\r\n"
+        "$1\r\n1\r\n"
+    );
+
+    // MGET: no arguments
+    assert(
+        run({"MGET"}) ==
+        "-ERR wrong number of arguments for 'mget' command\r\n"
+    );
+
+    // MSET: single key-value pair
+    assert(run({"MSET", "a", "9"}) == "+OK\r\n");
+    assert(
+        run({"MGET", "a"}) ==
+        "*1\r\n$1\r\n9\r\n"
+    );
+
+    // MSET: odd number of arguments
+    assert(
+        run({"MSET", "a", "1", "b"}) ==
+        "-ERR wrong number of arguments for 'mset' command\r\n"
+    );
+
+    // Invalid MSET must not modify existing values
+    assert(
+        run({"MGET", "a"}) ==
+        "*1\r\n$1\r\n9\r\n"
+    );
+
+    // MSET: duplicate keys, last value wins
+    assert(run({"MSET", "a", "first", "a", "second"}) == "+OK\r\n");
+    assert(
+        run({"MGET", "a"}) ==
+        "*1\r\n$6\r\nsecond\r\n"
+    );
+
+    // MSET: empty value
+    assert(run({"MSET", "empty", ""}) == "+OK\r\n");
+    assert(
+        run({"MGET", "empty"}) ==
+        "*1\r\n$0\r\n\r\n"
+    );
+
+    // MSET: no arguments
+    assert(
+        run({"MSET"}) ==
+        "-ERR wrong number of arguments for 'mset' command\r\n"
+    );
+}
+
     std::cout << "\nAll dispatcher tests passed!\n";
 
     return 0;
