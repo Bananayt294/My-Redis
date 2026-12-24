@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <chrono>
+#include <thread>
 
 void expect_response(
     Database& database,
@@ -452,7 +454,6 @@ int main() {
         "-ERR wrong number of arguments for 'type' command\r\n"
     );
 
-    {
     Database batch_db;
 
     auto run = [&batch_db](std::vector<std::string> args) {
@@ -532,8 +533,125 @@ int main() {
         run({"MSET"}) ==
         "-ERR wrong number of arguments for 'mset' command\r\n"
     );
-}
 
+    {
+    Database expiration_db;
+
+    auto run = [&expiration_db](std::vector<std::string> args) {
+        std::string response;
+        dispatch_command(args, expiration_db, response);
+        return response;
+    };
+
+    // EXPIRE: existing key
+    expiration_db.set("expire1", "hello");
+    assert(run({"EXPIRE", "expire1", "60"}) == ":1\r\n");
+
+    // EXPIRE: missing key
+    assert(run({"EXPIRE", "missing", "60"}) == ":0\r\n");
+
+    // EXPIRE: zero seconds
+    expiration_db.set("expire_zero", "value");
+    assert(run({"EXPIRE", "expire_zero", "0"}) == ":1\r\n");
+    assert(expiration_db.get("expire_zero") == std::nullopt);
+
+    // EXPIRE: negative seconds
+    expiration_db.set("expire_negative", "value");
+    assert(run({"EXPIRE", "expire_negative", "-5"}) == ":1\r\n");
+    assert(expiration_db.get("expire_negative") == std::nullopt);
+
+    // EXPIRE: invalid integer
+    expiration_db.set("expire_invalid", "value");
+    assert(
+        run({"EXPIRE", "expire_invalid", "abc"}) ==
+        "-ERR value is not an integer or out of range\r\n"
+    );
+
+    // EXPIRE: partially valid integer
+    assert(
+        run({"EXPIRE", "expire_invalid", "10abc"}) ==
+        "-ERR value is not an integer or out of range\r\n"
+    );
+
+    // EXPIRE: incorrect argument count
+    assert(
+        run({"EXPIRE", "expire_invalid"}) ==
+        "-ERR wrong number of arguments for 'expire' command\r\n"
+    );
+
+    // TTL: existing key without expiration
+    expiration_db.set("ttl1", "hello");
+    assert(run({"TTL", "ttl1"}) == ":-1\r\n");
+
+    // TTL: missing key
+    assert(run({"TTL", "missing"}) == ":-2\r\n");
+
+    // TTL: active expiration
+    expiration_db.set("ttl_active", "value");
+    assert(run({"EXPIRE", "ttl_active", "60"}) == ":1\r\n");
+
+    std::string ttl_response = run({"TTL", "ttl_active"});
+    assert(ttl_response.front() == ':');
+
+    std::int64_t remaining = std::stoll(ttl_response.substr(1));
+    assert(remaining >= 0 && remaining <= 60);
+
+    // TTL: expired key
+    expiration_db.set("ttl_expired", "value");
+    assert(run({"EXPIRE", "ttl_expired", "1"}) == ":1\r\n");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    assert(run({"TTL", "ttl_expired"}) == ":-2\r\n");
+
+    // TTL: incorrect argument count
+    assert(
+        run({"TTL"}) ==
+        "-ERR wrong number of arguments for 'ttl' command\r\n"
+    );
+
+    assert(
+        run({"TTL", "ttl1", "extra"}) ==
+        "-ERR wrong number of arguments for 'ttl' command\r\n"
+    );
+
+    // PERSIST: existing key with expiration
+    expiration_db.set("persist1", "hello");
+    assert(run({"EXPIRE", "persist1", "60"}) == ":1\r\n");
+
+    assert(run({"PERSIST", "persist1"}) == ":1\r\n");
+    assert(run({"TTL", "persist1"}) == ":-1\r\n");
+
+    // Verify value is preserved
+    assert(run({"GET", "persist1"}) == "$5\r\nhello\r\n");
+
+    // PERSIST: existing key without expiration
+    assert(run({"PERSIST", "persist1"}) == ":0\r\n");
+
+    // PERSIST: missing key
+    assert(run({"PERSIST", "missing"}) == ":0\r\n");
+
+    // PERSIST: already-expired key
+    expiration_db.set("persist_expired", "temporary");
+    assert(run({"EXPIRE", "persist_expired", "1"}) == ":1\r\n");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    assert(run({"PERSIST", "persist_expired"}) == ":0\r\n");
+    assert(run({"TTL", "persist_expired"}) == ":-2\r\n");
+
+    // PERSIST: incorrect argument count
+    assert(
+        run({"PERSIST"}) ==
+        "-ERR wrong number of arguments for 'persist' command\r\n"
+    );
+
+    assert(
+        run({"PERSIST", "persist1", "extra"}) ==
+        "-ERR wrong number of arguments for 'persist' command\r\n"
+    );
+
+    }
     std::cout << "\nAll dispatcher tests passed!\n";
 
     return 0;

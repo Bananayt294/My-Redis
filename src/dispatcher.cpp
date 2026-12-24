@@ -225,6 +225,58 @@ void dispatch_command(
             }
         }
     }
+    else if (command == "EXPIRE") {
+        if (args.size() != 3) {
+            response = "-ERR wrong number of arguments for 'expire' command\r\n";
+        }
+        else {
+            std::int64_t seconds = 0;
+            
+            auto [ptr, ec] = std::from_chars(
+                                args[2].data(), 
+                                args[2].data() + args[2].size(), 
+                                seconds
+                            );
+
+            if (ec != std::errc{} || ptr != args[2].data() + args[2].size()) {
+                response = "-ERR value is not an integer or out of range\r\n";
+            }
+            else {
+                std::string key = args[1];
+
+                if (key.empty()) {
+                    response = ":0\r\n";
+                }
+                
+                if (database.expire(key, seconds)) {
+                    response = ":1\r\n";
+                } else{
+                    response = ":0\r\n";
+                }                 
+            }
+        }
+    }
+    else if (command == "TTL") {
+        if (args.size() != 2) {
+            response = "-ERR wrong number of arguments for 'ttl' command\r\n";
+        }
+        else{
+            response = ":" + std::to_string(database.ttl(args[1])) + "\r\n";
+        }
+    }
+    else if (command == "PERSIST") {
+        if (args.size() != 2) {
+            response = "-ERR wrong number of arguments for 'persist' command\r\n";
+        }
+        else{
+            if (database.persist(args[1])){
+                response = ":1\r\n";
+            }
+            else {
+                response = ":0\r\n";
+            }
+        }
+    }
     else {
         response = "-ERR unknown command\r\n";
     }
