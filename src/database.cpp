@@ -5,21 +5,30 @@
 
 void Database::set(const std::string& key, const std::string& value) {
     data_.insert_or_assign(key, value);
+    expirations_.erase(key);
 }
 
-std::optional<std::string> Database::get(const std::string& key) const {
+std::optional<std::string> Database::get(const std::string& key) {
+    purge_if_expired(key);
     auto it = data_.find(key);
     if (it == data_.end()) {
         return std::nullopt;
     }
+
     return it -> second;
 }
 
 std::size_t Database::erase(const std::string& key) {
-   return data_.erase(key);
+    if (purge_if_expired(key) == true) {
+        return 0;
+    };
+   auto deleted = data_.erase(key);
+   expirations_.erase(key);
+   return deleted;
 }
 
 IntegerResult Database::increment(const std::string& key) {
+    purge_if_expired(key);
     auto it = data_.find(key);
 
     if (it == data_.end()) {
@@ -54,6 +63,7 @@ IntegerResult Database::increment(const std::string& key) {
 }
 
 IntegerResult Database::decrement(const std::string& key) {
+    purge_if_expired(key);
     auto it = data_.find(key);
     
     if (it == data_.end()) {
@@ -88,7 +98,9 @@ IntegerResult Database::decrement(const std::string& key) {
     return {IntegerStatus::Success, value};
 }
 
- bool Database::exists(const std::string& key)const {
+ bool Database::exists(const std::string& key) {
+    purge_if_expired(key);
+
      auto it = data_.find(key);
      if (it != data_.end()) {
          return true;
@@ -98,7 +110,7 @@ IntegerResult Database::decrement(const std::string& key) {
      }
 }
 
-ValueType Database::type(const std::string& key) const {
+ValueType Database::type(const std::string& key) {
     if (exists(key)) {
         return ValueType::String;
     }
@@ -107,7 +119,7 @@ ValueType Database::type(const std::string& key) const {
     }
 }
 
-std::vector<std::optional<std::string>> Database::get_many(const std::vector<std::string>& keys)const {
+std::vector<std::optional<std::string>> Database::get_many(const std::vector<std::string>& keys) {
     std::vector<std::optional<std::string>> values;
     values.reserve(keys.size());
 
@@ -198,4 +210,21 @@ bool Database::persist(const std::string& key) {
 
     expirations_.erase(expiration_it);
     return true;
+}
+
+bool Database::purge_if_expired(const std::string& key) {
+    auto it = expirations_.find(key);
+    if (it == expirations_.end()) {
+        return false;
+    }
+    auto deadline = it -> second;
+    auto now = std::chrono::steady_clock::now();
+
+    if (deadline <= now) {
+        data_.erase(key);
+        expirations_.erase(it);
+        return true;
+    }
+
+    return false;
 }

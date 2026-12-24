@@ -29,20 +29,21 @@ enum class ValueType {
 class Database {
 public:
     void set(const std::string& key, const std::string& value);
-    std::optional<std::string> get(const std::string& key) const;
+    std::optional<std::string> get(const std::string& key);
     std::size_t erase(const std::string& key);
 
     IntegerResult increment(const std::string& key);
     IntegerResult decrement(const std::string& key);
 
-    bool exists(const std::string& key) const;
-    ValueType type(const std::string& key) const;
-    std::vector<std::optional<std::string>> get_many(const std::vector<std::string>& keys)const;
+    bool exists(const std::string& key);
+    ValueType type(const std::string& key);
+    std::vector<std::optional<std::string>> get_many(const std::vector<std::string>& keys);
     void set_many(const std::vector<std::pair<std::string, std::string>>& entries);
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> expirations_;
     bool expire(const std::string& key, std::int64_t seconds);
     std::int64_t ttl(const std::string& key);
     bool persist(const std::string& key);
+    bool purge_if_expired(const std::string& key);
 private:
     std::unordered_map<std::string, std::string> data_;
 };

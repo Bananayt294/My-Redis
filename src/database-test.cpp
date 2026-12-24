@@ -393,6 +393,103 @@ int main() {
     assert(persist_db.get("persist_expired") == std::nullopt);
     assert(persist_db.ttl("persist_expired") == -2);
 
+    Database get_expiration_db;
+
+    // Normal key
+    get_expiration_db.set("normal", "hello");
+    assert(get_expiration_db.get("normal") == "hello");
+
+    // Key with active expiration
+    get_expiration_db.set("temporary", "value");
+    assert(get_expiration_db.expire("temporary", 60));
+    assert(get_expiration_db.get("temporary") == "value");
+
+    // Key that expires
+    get_expiration_db.set("expiring", "temporary");
+    assert(get_expiration_db.expire("expiring", 1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    assert(!get_expiration_db.get("expiring").has_value());
+
+    // Key must actually be deleted
+    assert(get_expiration_db.ttl("expiring") == -2);
+
+
+    Database erase_db;
+
+    // Delete an ordinary key
+    erase_db.set("normal", "hello");
+    assert(erase_db.erase("normal") == 1);
+    assert(!erase_db.exists("normal"));
+
+    // Delete a missing key
+    assert(erase_db.erase("missing") == 0);
+
+    // Delete a key with active expiration
+    erase_db.set("temporary", "value");
+    assert(erase_db.expire("temporary", 60));
+    assert(erase_db.erase("temporary") == 1);
+    assert(erase_db.ttl("temporary") == -2);
+
+    // Delete an already-expired key
+    erase_db.set("expiring", "value");
+    assert(erase_db.expire("expiring", 1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    assert(erase_db.erase("expiring") == 0);
+    assert(erase_db.ttl("expiring") == -2);
+
+    Database counter_db;
+    counter_db.set("incr_expired", "50");
+    assert(counter_db.expire("incr_expired", 1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    auto incr_result = counter_db.increment("incr_expired");
+
+    assert(incr_result.status == IntegerStatus::Success);
+    assert(incr_result.value == 1);
+
+    auto incr_value = counter_db.get("incr_expired");
+    assert(incr_value.has_value());
+    assert(*incr_value == "1");
+
+    counter_db.set("decr_expired", "50");
+    assert(counter_db.expire("decr_expired", 1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    auto decr_result = counter_db.decrement("decr_expired");
+
+    assert(decr_result.status == IntegerStatus::Success);
+    assert(decr_result.value == -1);
+
+
+    auto decr_value = counter_db.get("decr_expired");
+    assert(decr_value.has_value());
+    assert(*decr_value == "-1");
+
+    Database overwrite_db;
+
+    // SET removes previous expiration
+    overwrite_db.set("set_ttl", "old");
+    assert(overwrite_db.expire("set_ttl", 60));
+
+    overwrite_db.set("set_ttl", "new");
+
+    assert(overwrite_db.ttl("set_ttl") == -1);
+    assert(overwrite_db.get("set_ttl") == "new");
+
+    // MSET removes previous expiration
+    overwrite_db.set("mset_ttl", "old");
+    assert(overwrite_db.expire("mset_ttl", 60));
+
+    overwrite_db.set_many({{"mset_ttl", "new"}});
+
+    assert(overwrite_db.ttl("mset_ttl") == -1);
+    assert(overwrite_db.get("mset_ttl") == "new");
+    
     std::cout << "All database tests passed!\n";
 
     return 0;
