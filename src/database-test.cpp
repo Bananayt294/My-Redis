@@ -490,6 +490,63 @@ int main() {
     assert(overwrite_db.ttl("mset_ttl") == -1);
     assert(overwrite_db.get("mset_ttl") == "new");
     
+    {
+    Database snapshot_db;
+
+    // Permanent key
+    snapshot_db.set("name", "Akash");
+
+    // Key with active expiration
+    snapshot_db.set("city", "Bengaluru");
+    assert(snapshot_db.expire("city", 60));
+
+    // Key that will expire
+    snapshot_db.set("temporary", "value");
+    assert(snapshot_db.expire("temporary", 1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+
+    auto entries = snapshot_db.snapshot_entries();
+
+    assert(entries.size() == 2);
+
+    bool found_name = false;
+    bool found_city = false;
+    bool found_temporary = false;
+
+    for (const auto& entry : entries) {
+        if (entry.key == "name") {
+            found_name = true;
+            assert(entry.value == "Akash");
+            assert(!entry.expires_at_unix_ms.has_value());
+        }
+
+        if (entry.key == "city") {
+            found_city = true;
+            assert(entry.value == "Bengaluru");
+            assert(entry.expires_at_unix_ms.has_value());
+
+            auto now_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()
+                ).count();
+
+            assert(*entry.expires_at_unix_ms > static_cast<std::uint64_t>(now_ms));
+        }
+
+        if (entry.key == "temporary") {
+            found_temporary = true;
+        }
+    }
+
+    assert(found_name);
+    assert(found_city);
+    assert(!found_temporary);
+
+    // Verify expired key was actually removed
+    assert(snapshot_db.ttl("temporary") == -2);
+}
+
     std::cout << "All database tests passed!\n";
 
     return 0;

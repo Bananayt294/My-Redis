@@ -228,3 +228,42 @@ bool Database::purge_if_expired(const std::string& key) {
 
     return false;
 }
+
+std::vector<SnapshotEntry> Database::snapshot_entries() {
+    std::vector<SnapshotEntry> entries;
+
+    auto steady_now = std::chrono::steady_clock::now();
+    auto system_now = std::chrono::system_clock::now();
+
+    for (auto it = data_.begin(); it != data_.end();) {
+        const auto& key = it->first;
+        const auto& value = it->second;
+
+        auto expiration_it = expirations_.find(key);
+
+        if (expiration_it == expirations_.end()) {
+            entries.push_back({key, value, std::nullopt});
+        }
+        else {
+            if (expiration_it->second <= steady_now) {
+                expirations_.erase(expiration_it);
+                it = data_.erase(it);
+                continue;
+            }
+
+            auto remaining = expiration_it->second - steady_now;
+            auto expiry_system = system_now + remaining;
+
+            auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            expiry_system.time_since_epoch()).count();
+
+            entries.push_back({
+                key,
+                value,
+                static_cast<std::uint64_t>(unix_ms)
+            });
+        }
+        ++it;
+    }
+    return entries;
+}
