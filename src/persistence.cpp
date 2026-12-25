@@ -9,6 +9,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 bool write_u32(std::ostream& out, std::uint32_t value) {
     unsigned char bytes[4];
@@ -211,6 +212,80 @@ bool save_snapshot(Database& database, const std::string& filename) {
     return true;
 }
 
-bool load_snapshot(Database& datbase, const std::string& filename) {
+bool load_snapshot(Database& database, const std::string& filename) {
+    std::ifstream file(filename, std::ios::binary);
 
+    if (!file.is_open()) {
+        std::cerr << "Failed to open file" << std::endl;
+        return false;   
+    }
+
+    char magic[8];
+
+    file.read(magic, sizeof(magic));
+
+    if (file.gcount() != sizeof(magic)) {
+        return false;
+    }
+
+    if (std::string(magic, sizeof(magic)) != "MYRDB001") {
+        return false;
+    }
+
+    std::uint64_t entry_count = 0;
+
+    if (!read_u64(file, entry_count)) {
+        return false;
+    }
+
+    constexpr std::uint64_t MAX_ENTRIES = 1'000'000;
+    if (entry_count > MAX_ENTRIES) {
+        return false;
+    }
+
+    std::vector<SnapshotEntry> entries;
+    entries.reserve(static_cast<std::size_t>(entry_count));
+
+    for (std::uint64_t i = 0; i < entry_count; ++i) {
+        SnapshotEntry entry;
+
+        if (!read_string(file, entry.key)) {
+            return false;
+        }
+
+        if (!read_string(file, entry.value)) {
+            return false;
+        }
+        char expiration_flag;
+
+        if (!file.get(expiration_flag)) {
+            return false;
+        }
+        
+        if (expiration_flag == 0) {
+            entry.expires_at_unix_ms = std::nullopt;
+        } else if (expiration_flag == 1) {
+            std::uint64_t expiration_timestamp = 0;
+
+            if (!read_u64(file, expiration_timestamp)) {
+                return false;
+            }
+
+            entry.expires_at_unix_ms = expiration_timestamp;
+        } 
+        else {
+            return false;
+        }
+        
+        entries.push_back(std::move(entry));
+    }
+
+    if (file.peek() != std::char_traits<char>::eof()) {
+        return false;
+    }
+    if (file.bad()) {
+        return false;
+    }
+
+    return database.restore(entries);
 }

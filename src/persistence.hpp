@@ -11,6 +11,8 @@ bool save_snapshot(
     const std::string& filename
 );
 
+inline constexpr char DEFAULT_SNAPSHOT_FILENAME[] = "myredis.rdb";
+
 bool write_u32(std::ostream& out, std::uint32_t value);
 bool write_u64(std::ostream& out, std::uint64_t value);
 bool read_u32(std::istream& in, std::uint32_t& value);

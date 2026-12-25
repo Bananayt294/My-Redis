@@ -2,6 +2,7 @@
 #include <charconv>
 #include <limits>
 #include <thread>
+#include <unordered_set>
 
 void Database::set(const std::string& key, const std::string& value) {
     data_.insert_or_assign(key, value);
@@ -267,3 +268,61 @@ std::vector<SnapshotEntry> Database::snapshot_entries() {
     }
     return entries;
 }
+
+bool Database::restore(const std::vector<SnapshotEntry>& entries) {
+    std::unordered_map<std::string, std::string> restored_data;
+
+    std::unordered_map<std::string,std::chrono::steady_clock::time_point> restored_expirations;
+
+    std::unordered_set<std::string> seen_keys;
+
+    auto system_now = std::chrono::system_clock::now();
+    auto steady_now = std::chrono::steady_clock::now();
+
+    auto now_unix_ms_signed = std::chrono::duration_cast<std::chrono::milliseconds>(system_now.time_since_epoch()
+                                ).count();
+
+    if (now_unix_ms_signed < 0) {
+        return false;
+    }
+
+    auto now_unix_ms = static_cast<std::uint64_t>(now_unix_ms_signed);
+
+    auto max_remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::time_point::max() - steady_now).count();
+
+    for (const auto& entry : entries) {
+        if (!seen_keys.emplace(entry.key).second) {
+            return false;
+        }
+
+        if (!entry.expires_at_unix_ms.has_value()) {
+            restored_data.emplace(entry.key, entry.value);
+            continue;
+        }
+
+        auto expiry = *entry.expires_at_unix_ms;
+
+        if (expiry <= now_unix_ms) {
+            continue;
+        }
+
+        auto remaining_ms = expiry - now_unix_ms;
+
+        if (remaining_ms > static_cast<std::uint64_t>(max_remaining_ms)) {
+            return false;
+        }
+
+        auto remaining = std::chrono::milliseconds(remaining_ms);
+        auto deadline = steady_now + remaining;
+
+        restored_data.emplace(entry.key, entry.value);
+        restored_expirations.emplace(entry.key, deadline);
+    }
+
+    data_.swap(restored_data);
+    expirations_.swap(restored_expirations);
+
+    return true;
+}
+

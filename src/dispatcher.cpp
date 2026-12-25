@@ -1,6 +1,7 @@
 
 #include "dispatcher.hpp"
 
+#include "persistence.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -276,6 +277,17 @@ void dispatch_command(
                 response = ":0\r\n";
             }
         }
+    }
+    else if (command == "SAVE") {
+        if (args.size() != 1) {
+            response = "-ERR wrong number of arguments for 'SAVE' command\r\n";
+        }
+
+        if (!save_snapshot(database, DEFAULT_SNAPSHOT_FILENAME)) {
+            response = "-ERR failed to save snapshot\r\n";
+        }
+
+        response = "+OK\r\n";
     }
     else {
         response = "-ERR unknown command\r\n";

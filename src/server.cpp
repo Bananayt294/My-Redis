@@ -1,6 +1,7 @@
 #include "server.hpp"
 #include "dispatcher.hpp"
 #include "resp.hpp"
+#include "persistence.hpp"
 
 #include <iostream>
 #include <vector>
@@ -13,6 +14,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <sys/signalfd.h>
+#include <filesystem>
+
 
 Server::Server(std::uint16_t port): port_(port) {}
 
@@ -84,6 +87,27 @@ bool Server::start() {
         return false;
     };
 
+    
+    std::error_code ec;
+
+    bool snapshot_exists = std::filesystem::exists(DEFAULT_SNAPSHOT_FILENAME, ec);
+
+    if (ec) {
+        std::cerr << "Failed to check snapshot File: " << ec.message() << std::endl;
+        return false;
+    }
+
+    if (snapshot_exists) {
+        if (!load_snapshot(database_, DEFAULT_SNAPSHOT_FILENAME)) {
+            std::cerr << "Failed to load database snapshot" << std::endl;
+            return false;
+        }
+        std::cout << "Database snapshot loaded successfully" << std::endl;
+    }
+    else {
+        std::cout << "No Snapshot found. Starting with and empty database" << std::endl;
+    }
+
     server_fd_ = socket(AF_INET, SOCK_STREAM, 0);
 
     if (server_fd_ == -1) {
@@ -109,14 +133,11 @@ bool Server::start() {
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port_);
 
-    if (bind(
-            server_fd_,
-            reinterpret_cast<sockaddr*>(&addr),
-            sizeof(addr)
-        ) == -1) {
+    if (bind(server_fd_,reinterpret_cast<sockaddr*>(&addr),sizeof(addr)) == -1) {
         perror("bind");
         return fail_start();
     }
+
 
     if (listen(server_fd_, SOMAXCONN) == -1) {
         perror("listen");

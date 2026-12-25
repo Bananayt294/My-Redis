@@ -1,5 +1,7 @@
 #include "dispatcher.hpp"
+#include "persistence.hpp"
 
+#include <filesystem>
 #include <cassert>
 #include <cstdint>
 #include <limits>
@@ -9,6 +11,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <thread>
+
 
 void expect_response(
     Database& database,
@@ -652,6 +655,54 @@ int main() {
     );
 
     }
+
+    // SAVE command tests
+{
+    const std::string filename = DEFAULT_SNAPSHOT_FILENAME;
+
+    std::error_code ec;
+    std::filesystem::remove(filename, ec);
+    std::filesystem::remove(filename + ".tmp", ec);
+
+    Database save_db;
+    std::string response;
+
+    save_db.set("name", "Akash");
+    save_db.set("city", "Bengaluru");
+
+    // Successful SAVE
+    expect_response(
+        save_db,
+        response,
+        "SAVE",
+        {"SAVE"},
+        "+OK\r\n"
+    );
+
+    assert(std::filesystem::exists(filename));
+    assert(std::filesystem::file_size(filename) > 0);
+
+    // SAVE with one extra argument
+    expect_response(
+        save_db,
+        response,
+        "SAVE with extra argument",
+        {"SAVE", "extra"},
+        "-ERR wrong number of arguments for 'SAVE' command\r\n"
+    );
+
+    // SAVE with multiple extra arguments
+    expect_response(
+        save_db,
+        response,
+        "SAVE with multiple extra arguments",
+        {"SAVE", "extra", "another"},
+        "-ERR wrong number of arguments for 'SAVE' command\r\n"
+    );
+
+    std::filesystem::remove(filename, ec);
+    std::filesystem::remove(filename + ".tmp", ec);
+}
     std::cout << "\nAll dispatcher tests passed!\n";
 
     return 0;
