@@ -4,8 +4,8 @@
 #include <system_error>
 #include <utility>
 
-constexpr std::size_t MAX_BULK_STRING_SIZE = 1024 * 1024;
-constexpr std::size_t MAX_ARRAY_ELEMENTS = 1024;
+constexpr std::size_t MAX_BULK_STRING_SIZE = 4 * 1024 * 1024;
+constexpr std::size_t MAX_ARRAY_ELEMENTS = 4 * 1024;
 constexpr std::size_t MAX_COMMAND_SIZE = 4 * 1024 * 1024;
 
 

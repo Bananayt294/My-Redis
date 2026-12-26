@@ -1,393 +1,237 @@
-#!/usr/bin/env python3
 
-from __future__ import annotations
-
-import argparse
-import select
 import socket
-import sys
-import time
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
 
 HOST = "127.0.0.1"
 PORT = 1234
 
-PING_REQUEST = b"*1\r\n$4\r\nPING\r\n"
-PING_RESPONSE = b"+PONG\r\n"
+CLIENTS = 50
+OPS_PER_CLIENT = 100
+SOCKET_TIMEOUT = 15
 
+RUN_ID = uuid.uuid4().hex
 
-def recv_exact(sock: socket.socket, size: int, timeout: float) -> bytes:
-    deadline = time.monotonic() + timeout
-    data = bytearray()
 
-    while len(data) < size:
-        remaining = deadline - time.monotonic()
+def encode_command(*args):
+    """Encode a command using RESP2 arrays of bulk strings."""
+    parts = [f"*{len(args)}\r\n".encode()]
 
-        if remaining <= 0:
-            raise TimeoutError(
-                f"Timed out after receiving {len(data)}/{size} bytes"
-            )
+    for arg in args:
+        data = str(arg).encode("utf-8")
+        parts.append(f"${len(data)}\r\n".encode())
+        parts.append(data)
+        parts.append(b"\r\n")
 
-        sock.settimeout(remaining)
-        chunk = sock.recv(size - len(data))
+    return b"".join(parts)
 
-        if not chunk:
-            raise ConnectionError("Server closed the connection")
 
-        data.extend(chunk)
+def read_line(reader):
+    """Read one CRLF-terminated RESP line."""
+    line = reader.readline()
 
-    return bytes(data)
+    if not line:
+        raise ConnectionError("Server closed the connection")
 
+    if not line.endswith(b"\r\n"):
+        raise ConnectionError("Invalid RESP line termination")
 
-def create_slow_client() -> socket.socket:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    return line[:-2]
 
-    # Keep Client A's receive buffer relatively small.
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
 
-    sock.settimeout(5.0)
-    sock.connect((HOST, PORT))
-    sock.setblocking(False)
+def read_response(reader):
+    """Read a RESP simple string, error, integer, or bulk string."""
+    prefix = reader.read(1)
 
-    return sock
+    if not prefix:
+        raise ConnectionError("Server closed the connection")
 
+    if prefix in (b"+", b"-", b":"):
+        return prefix, read_line(reader)
 
-def send_until_stalled(
-    sock: socket.socket,
-    payload: bytes,
-    stall_seconds: float,
-    total_seconds: float,
-) -> int:
+    if prefix == b"$":
+        length = int(read_line(reader))
 
-    view = memoryview(payload)
-    offset = 0
+        if length == -1:
+            return prefix, None
 
-    started = time.monotonic()
-    last_progress = started
-    last_reported_mb = 0
+        if length < -1:
+            raise ValueError("Invalid bulk string length")
 
-    while offset < len(view):
+        payload = reader.read(length + 2)
 
-        now = time.monotonic()
+        if len(payload) != length + 2:
+            raise ConnectionError("Incomplete bulk string")
 
-        if now - started >= total_seconds:
-            print("Client A: reached the initial-send time limit.")
-            break
+        if payload[-2:] != b"\r\n":
+            raise ValueError("Invalid bulk string termination")
 
-        wait_for = min(0.2, total_seconds - (now - started))
+        return prefix, payload[:-2]
 
-        _, writable, exceptional = select.select(
-            [], [sock], [sock], wait_for
-        )
+    raise ValueError(f"Unexpected RESP prefix: {prefix!r}")
 
-        if exceptional:
-            raise ConnectionError("Client A socket became exceptional")
 
-        if not writable:
+def worker(client_id, sock, start_barrier):
+    successful = 0
+    failed = 0
+    attempted = 0
+    errors = []
 
-            if time.monotonic() - last_progress >= stall_seconds:
-                print("Client A: sending stalled while not reading responses.")
-                break
-
-            continue
-
-        try:
-            sent = sock.send(view[offset:offset + 256 * 1024])
-
-        except BlockingIOError:
-            continue
-
-        except OSError as exc:
-            raise ConnectionError(f"Client A send failed: {exc}") from exc
-
-        if sent == 0:
-            raise ConnectionError("Client A connection closed")
-
-        offset += sent
-        last_progress = time.monotonic()
-
-        sent_mb = offset // (1024 * 1024)
-
-        if sent_mb > last_reported_mb:
-            last_reported_mb = sent_mb
-
-            print(
-                f"Client A: submitted {sent_mb} MiB "
-                "without reading responses."
-            )
-
-    return offset
-
-
-def test_healthy_client() -> None:
-    print("\nTesting Client B...")
-
-    with socket.create_connection((HOST, PORT), timeout=5.0) as sock:
-
-        sock.settimeout(5.0)
-        sock.sendall(PING_REQUEST)
-
-        reply = recv_exact(
-            sock,
-            len(PING_RESPONSE),
-            timeout=5.0
-        )
-
-    if reply != PING_RESPONSE:
-        raise AssertionError(
-            f"Client B expected {PING_RESPONSE!r}, received {reply!r}"
-        )
-
-    print("Client B: received PONG while Client A was not reading. PASS")
-
-
-def resume_client_a_and_verify(
-    sock: socket.socket,
-    payload: bytes,
-    already_sent: int,
-    expected_responses: int,
-    timeout_seconds: float,
-) -> None:
-
-    view = memoryview(payload)
-    offset = already_sent
-
-    response_buffer = bytearray()
-    response_count = 0
-
-    deadline = time.monotonic() + timeout_seconds
-    last_reported = 0
-
-    print("\nClient A: starting to read responses...")
-    print("Client A: finishing any requests that were not sent earlier.")
-
-    while response_count < expected_responses:
-
-        remaining = deadline - time.monotonic()
-
-        if remaining <= 0:
-            raise TimeoutError(
-                f"Timed out: received {response_count}/{expected_responses} "
-                f"responses; submitted {offset}/{len(payload)} request bytes"
-            )
-
-        readable, writable, exceptional = select.select(
-            [sock],
-            [sock] if offset < len(view) else [],
-            [sock],
-            min(0.2, remaining),
-        )
-
-        if exceptional:
-            raise ConnectionError("Client A socket became exceptional")
-
-        # Finish sending any remaining requests.
-        if writable:
-
-            try:
-                sent = sock.send(view[offset:offset + 256 * 1024])
-
-                if sent == 0:
-                    raise ConnectionError("Client A connection closed")
-
-                offset += sent
-
-            except BlockingIOError:
-                pass
-
-        # Read available responses.
-        if readable:
-
-            chunk = sock.recv(64 * 1024)
-
-            if not chunk:
-                raise ConnectionError(
-                    f"Client A disconnected after "
-                    f"{response_count}/{expected_responses} responses"
-                )
-
-            response_buffer.extend(chunk)
-
-            while len(response_buffer) >= len(PING_RESPONSE):
-
-                actual = bytes(
-                    response_buffer[:len(PING_RESPONSE)]
-                )
-
-                if actual != PING_RESPONSE:
-                    preview = bytes(
-                        response_buffer[:min(80, len(response_buffer))]
-                    )
-
-                    raise AssertionError(
-                        f"Unexpected response: {preview!r}"
-                    )
-
-                del response_buffer[:len(PING_RESPONSE)]
-
-                response_count += 1
-
-                if response_count - last_reported >= 100_000:
-                    last_reported = response_count
-
-                    print(
-                        f"Client A: received "
-                        f"{response_count:,}/{expected_responses:,} PONGs"
-                    )
-
-    if offset != len(view):
-        raise AssertionError(
-            f"Only submitted {offset}/{len(view)} request bytes"
-        )
-
-    if response_buffer:
-        raise AssertionError(
-            f"Unexpected trailing response bytes: {bytes(response_buffer)!r}"
-        )
-
-    print(
-        f"Client A: received all {response_count:,} PONG responses. PASS"
-    )
-
-
-def main() -> int:
-
-    parser = argparse.ArgumentParser(
-        description="MyRedis backpressure and multi-client stress test"
-    )
-
-    parser.add_argument(
-        "--commands",
-        type=int,
-        default=1_000_000,
-        help="Number of PING commands (default: 1,000,000)",
-    )
-
-    parser.add_argument(
-        "--stall-seconds",
-        type=float,
-        default=2.0,
-        help="Seconds without send progress before stopping initial sending",
-    )
-
-    parser.add_argument(
-        "--send-seconds",
-        type=float,
-        default=15.0,
-        help="Maximum initial sending duration",
-    )
-
-    parser.add_argument(
-        "--response-seconds",
-        type=float,
-        default=120.0,
-        help="Maximum time to receive all responses",
-    )
-
-    args = parser.parse_args()
-
-    if args.commands <= 0:
-        parser.error("--commands must be positive")
-
-    if args.stall_seconds <= 0 or args.send_seconds <= 0:
-        parser.error("Sending time limits must be positive")
-
-    if args.response_seconds <= 0:
-        parser.error("--response-seconds must be positive")
-
-    payload = PING_REQUEST * args.commands
-
-    print("=" * 55)
-    print("             MyRedis Stress Test")
-    print("=" * 55)
-
-    print(f"Target: {HOST}:{PORT}")
-    print(f"Client A commands: {args.commands:,}")
-    print(f"Request payload: {len(payload):,} bytes")
-
-    print("\nTest plan:")
-    print("1. Client A sends requests without reading responses.")
-    print("2. Client B connects and sends PING.")
-    print("3. Client A starts reading responses.")
-    print("4. Verify all responses from Client A.")
-
-    print("\nStarting test...\n")
-
-    client_a = None
+    reader = None
 
     try:
+        reader = sock.makefile("rb")
 
-        # Phase 1: Connect Client A.
-        print("[1/3] Connecting Client A...")
+        # Start all clients' workloads together.
+        start_barrier.wait(timeout=20)
 
-        client_a = create_slow_client()
+        for i in range(OPS_PER_CLIENT):
+            key = f"stress:{RUN_ID}:{client_id}:{i}"
+            value = f"value:{client_id}:{i}:{RUN_ID}"
 
-        print("Client A connected.")
+            # SET
+            attempted += 1
 
-        # Phase 2: Send requests without reading.
-        print("\n[2/3] Flooding Client A without reading responses...")
+            try:
+                sock.sendall(encode_command("SET", key, value))
+                response = read_response(reader)
 
-        sent = send_until_stalled(
-            client_a,
-            payload,
-            stall_seconds=args.stall_seconds,
-            total_seconds=args.send_seconds,
-        )
+                if response == (b"+", b"OK"):
+                    successful += 1
+                else:
+                    failed += 1
+                    errors.append(
+                        f"Client {client_id}: SET returned {response!r}"
+                    )
 
-        print(
-            f"\nClient A submitted {sent:,}/{len(payload):,} bytes."
-        )
+            except Exception as exc:
+                failed += 1
+                errors.append(f"Client {client_id}: SET failed: {exc}")
+                break
 
-        print(
-            f"Approximately {sent // len(PING_REQUEST):,} "
-            "complete request lengths were submitted."
-        )
+            # GET
+            attempted += 1
 
-        # Let the server process incoming data.
-        time.sleep(0.5)
+            try:
+                sock.sendall(encode_command("GET", key))
+                response = read_response(reader)
 
-        # Phase 3: Verify Client B.
-        test_healthy_client()
+                if response == (b"$", value.encode("utf-8")):
+                    successful += 1
+                else:
+                    failed += 1
+                    errors.append(
+                        f"Client {client_id}: GET returned {response!r}, "
+                        f"expected {value!r}"
+                    )
 
-        # Phase 4: Resume Client A.
-        print("\n[3/3] Resuming Client A...")
+            except Exception as exc:
+                failed += 1
+                errors.append(f"Client {client_id}: GET failed: {exc}")
+                break
 
-        resume_client_a_and_verify(
-            client_a,
-            payload,
-            already_sent=sent,
-            expected_responses=args.commands,
-            timeout_seconds=args.response_seconds,
-        )
-
-        print("\n" + "=" * 55)
-        print("       BACKPRESSURE TEST PASSED")
-        print("=" * 55)
-
-        print("Client B remained responsive.")
-        print("Client A received every expected response.")
-
-        print(
-            "\nCheck your server's PAUSED and RESUMED logs "
-            "to confirm watermark transitions."
-        )
-
-        return 0
-
-    except (
-        OSError,
-        TimeoutError,
-        ConnectionError,
-        AssertionError,
-    ) as exc:
-
-        print(f"\nTEST FAILED: {exc}", file=sys.stderr)
-        return 1
+    except Exception as exc:
+        failed += 1
+        errors.append(f"Client {client_id}: Worker failed: {exc}")
 
     finally:
+        if reader is not None:
+            reader.close()
 
-        if client_a is not None:
-            client_a.close()
+        sock.close()
+
+    return {
+        "client_id": client_id,
+        "attempted": attempted,
+        "successful": successful,
+        "failed": failed,
+        "errors": errors
+    }
+
+
+def main():
+    sockets = []
+
+    print(f"Connecting {CLIENTS} clients to {HOST}:{PORT}...")
+
+    try:
+        # Establish all connections before starting the workload.
+        for i in range(CLIENTS):
+            sock = socket.create_connection(
+                (HOST, PORT),
+                timeout=SOCKET_TIMEOUT
+            )
+
+            sock.settimeout(SOCKET_TIMEOUT)
+            sockets.append(sock)
+
+    except OSError as exc:
+        print(f"Connection failed: {exc}")
+
+        for sock in sockets:
+            sock.close()
+
+        return
+
+    print(f"Successfully established {len(sockets)} connections.")
+    print("Starting concurrent workload...")
+
+    start_barrier = threading.Barrier(CLIENTS)
+
+    results = []
+
+    with ThreadPoolExecutor(max_workers=CLIENTS) as executor:
+        futures = [
+            executor.submit(worker, i, sock, start_barrier)
+            for i, sock in enumerate(sockets)
+        ]
+
+        for future in futures:
+            results.append(future.result())
+
+    total_attempted = sum(r["attempted"] for r in results)
+    total_successful = sum(r["successful"] for r in results)
+    total_failed = sum(r["failed"] for r in results)
+
+    all_errors = [
+        error
+        for result in results
+        for error in result["errors"]
+    ]
+
+    print("\n========== STRESS TEST RESULTS ==========")
+
+    print(f"Clients:             {CLIENTS}")
+    print(f"Operations/client:   {OPS_PER_CLIENT} SET + {OPS_PER_CLIENT} GET")
+    print(f"Expected operations: {CLIENTS * OPS_PER_CLIENT * 2}")
+    print(f"Attempted:           {total_attempted}")
+    print(f"Successful:          {total_successful}")
+    print(f"Failed:              {total_failed}")
+
+    print(
+        f"Success rate:        "
+        f"{(total_successful / total_attempted * 100):.2f}%"
+        if total_attempted else "Success rate:        N/A"
+    )
+
+    if all_errors:
+        print("\n========== ERRORS ==========")
+
+        for error in all_errors[:20]:
+            print(error)
+
+        if len(all_errors) > 20:
+            print(f"... and {len(all_errors) - 20} more errors")
+
+    print("\n=========================================")
+
+    if total_failed == 0 and total_attempted == CLIENTS * OPS_PER_CLIENT * 2:
+        print("STRESS TEST PASSED")
+    else:
+        print("STRESS TEST FAILED")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

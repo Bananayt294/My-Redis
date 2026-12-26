@@ -408,8 +408,71 @@ int main() {
         std::cout << "[PASS] Invalid expiration flag rejection\n";
         std::cout << "[PASS] Database unchanged after invalid flag\n";
 
-        std::filesystem::remove(invalid_flag_filename, ec);
+        // Test corrupted snapshot: unexpected trailing bytes
+
+        std::string trailing_contents = valid_contents;
+
+        // Append unexpected data
+        trailing_contents.push_back('X');
+
+        const std::string trailing_filename = "trailing_snapshot.rdb";
+
+        std::ofstream trailing_file(
+            trailing_filename,
+            std::ios::binary
+        );
+
+        assert(trailing_file.is_open());
+
+        trailing_file.write(
+            trailing_contents.data(),
+            static_cast<std::streamsize>(trailing_contents.size())
+        );
+
+        trailing_file.close();
+
+        // Verify that loading fails
+        assert(!load_snapshot(protected_db, trailing_filename));
+
+        // Verify existing database remains unchanged
+        assert(protected_db.get("sentinel") == "preserve_me");
+        assert(!protected_db.get("name").has_value());
+
+        std::cout << "[PASS] Trailing bytes rejection\n";
+        std::cout << "[PASS] Database unchanged after trailing bytes\n";
+    {
+        const std::filesystem::path test_directory = "snapshot_failure_test_dir";
+        const std::filesystem::path filename = test_directory / "snapshot.rdb";
+        const std::string temp_filename = filename.string() + ".tmp";
+
+        std::error_code ec;
+
+        std::filesystem::remove_all(test_directory, ec);
+        assert(!ec);
+        assert(!std::filesystem::exists(test_directory));
+
+        Database db;
+
+        db.set("Name", "Joe");
+        db.set("City", "Miami");
+        
+        assert(!save_snapshot(db, filename.string()));
+        assert(!std::filesystem::exists(filename));
+        assert(!std::filesystem::exists(temp_filename));
+
+        assert(db.get("Name") == "Joe");
+        assert(db.get("City") == "Miami");
+
+        std::cout << "[PASS] Snapshot write failure handling\n";
+        std::cout << "[PASS] No incomplete snapshot created\n";
+        std::cout << "[PASS] Database unchanged after failed saving\n";
+
+        std::filesystem::remove_all(test_directory, ec);
+        assert(!ec);
+    }
         // Clean up
+        std::filesystem::remove(trailing_filename, ec);
+        std::filesystem::remove(invalid_flag_filename, ec);
         std::filesystem::remove(truncated_filename, ec);
         std::filesystem::remove(filename, ec);
         std::filesystem::remove(filename + ".tmp", ec);
