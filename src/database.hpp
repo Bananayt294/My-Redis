@@ -51,6 +51,7 @@ public:
     bool purge_if_expired(const std::string& key);
     std::vector<SnapshotEntry> snapshot_entries();
     bool restore(const std::vector<SnapshotEntry>& entries);
+    std::size_t active_expire(std::size_t max_checks);
 private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> expirations_;
     std::unordered_map<std::string, std::string> data_;
