@@ -55,4 +55,5 @@ public:
 private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> expirations_;
     std::unordered_map<std::string, std::string> data_;
+    std::optional<std::string> expiration_cursor_;
 };

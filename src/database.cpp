@@ -3,7 +3,7 @@
 #include <limits>
 #include <thread>
 #include <unordered_set>
-#include <algorithms>
+#include <algorithm>
 
 void Database::set(const std::string& key, const std::string& value) {
     data_.insert_or_assign(key, value);
@@ -331,9 +331,9 @@ std::size_t Database::active_expire(std::size_t max_checks) {
     int count = 0;
     auto deadline = std::chrono::steady_clock::now();
     std::size_t checks {0};
-    std::size_t removed {0};
     auto it = expirations_.begin();
     const std::size_t checks_limit = std::min(max_checks, expirations_.size());
+    std::size_t amount {};
 
     if (expiration_cursor_) {
         auto cursor_it = expirations_.find(*expiration_cursor_);
@@ -343,11 +343,11 @@ std::size_t Database::active_expire(std::size_t max_checks) {
         }
     }
 
-    for (it; it != expirations_.end() && checks < checks_limit; ) {
+    for ( ;it != expirations_.end() && checks < checks_limit; ) {
         ++checks;
         if (it -> second <= deadline) { 
             data_.erase(it -> first);
-            it = expirations_.erase(it -> first);
+            it = expirations_.erase(it);
             amount++;
         } else {
             ++it;
@@ -361,5 +361,5 @@ std::size_t Database::active_expire(std::size_t max_checks) {
             expiration_cursor_ = it -> first;
         }
     }
-}
 return amount; 
+}
