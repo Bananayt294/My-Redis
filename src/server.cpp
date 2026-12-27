@@ -15,7 +15,8 @@
 #include <cstdio>
 #include <sys/signalfd.h>
 #include <filesystem>
-
+#include <sys/timerfd.h>
+#include <cstdint>
 
 Server::Server(std::uint16_t port): port_(port) {}
 
@@ -25,7 +26,7 @@ Server::~Server() {
 
 
 bool Server::start() {
-    if (running_ || server_fd_ != -1 || epoll_fd_ != -1 || signal_fd_ != -1) {
+    if (running_ || server_fd_ != -1 || epoll_fd_ != -1 || signal_fd_ != -1 || timer_fd_ != -1) {
         std::cerr << "Server has already been started or initialized\n";
         return false;
     }
@@ -43,8 +44,7 @@ bool Server::start() {
     );
 
     if (ec) {
-        std::cerr << "Failed to check snapshot file: "
-                  << ec.message() << '\n';
+        std::cerr << "Failed to check snapshot file: " << ec.message() << '\n';
         return fail_start();
     }
 
@@ -101,6 +101,31 @@ bool Server::start() {
         return fail_start();
     }
 
+    timer_fd_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+
+    if (timer_fd_ == -1) {
+        return fail_start();
+    }
+
+    itimerspec timer_spec{}; 
+
+    timer_spec.it_value.tv_sec = 0;
+    timer_spec.it_value.tv_nsec = 100'000'000;
+    timer_spec.it_interval = timer_spec.it_value;
+
+    if (timerfd_settime(timer_fd_, 0, &timer_spec, nullptr) == -1) {
+        return fail_start();
+    }
+
+    epoll_event timer_event{};
+
+    timer_event.events = EPOLLIN;
+    timer_event.data.fd = timer_fd_;
+
+    if (epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, timer_fd_, &timer_event) == -1) {
+        return fail_start();
+    }
+    
     epoll_event server_event{};
 
     server_event.events = EPOLLIN;
@@ -428,6 +453,12 @@ void Server::run() {
                 continue;
             }
 
+            if (ready_fd == timer_fd_) {
+                std::uint64_t expirations = 0;
+                std::size_t bytes_read = read(timer_fd_, &expirations, sizeof(expirations));
+                database_.active_expire(100);
+            }
+
             auto it = clients_.find(ready_fd);
 
             if (it == clients_.end()) {
@@ -597,5 +628,9 @@ void Server::cleanup() {
         else {
             signal_mask_saved_ = false;
         }
+    }
+    if (timer_fd_ != -1) {
+        close(timer_fd_);
+        timer_fd_ = -1;
     }
 }

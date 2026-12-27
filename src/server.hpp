@@ -45,6 +45,7 @@ private:
     int epoll_fd_ = -1;
     int signal_fd_ = -1;
     bool running_ = false;
+    int timer_fd_ = -1;
 
     sigset_t old_signal_mask_{};
     bool signal_mask_saved_ = false;
