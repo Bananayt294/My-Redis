@@ -101,17 +101,3 @@ def connect():
     sock.settimeout(SOCKET_TIMEOUT)
 
     return sock, sock.makefile("rb")
-
-def benchmark_pipeline_phase(name, socket, reader, commands, validator, size):
-    latencies = []
-    errors = []
-
-    attempted = 0
-    completed = 0
-    successful = 0
-    failed = 0
-
-    phase_start = time.perf_counter_ns()
-
-    for i in range (0, commands.size(), 100):
-        
